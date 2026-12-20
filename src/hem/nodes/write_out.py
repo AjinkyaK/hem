@@ -6,9 +6,10 @@ from pathlib import Path
 
 from langchain_core.runnables import RunnableConfig
 
+from hem.review.grounding import is_grounded
 from hem.review.verdict import DEFAULT_REVISIONS, StopReason, stop_reason
 from hem.state import AgentState
-from hem.types import JobDetails, Verdict
+from hem.types import Claim, JobDetails, Verdict
 
 NOT_PASSED_BANNER = (
     "> **Not passed.** This Resume Draft still has blocking Critique items "
@@ -52,12 +53,23 @@ def render_resume(resume_draft: str, verdict: Verdict) -> str:
     return f"{banners}{resume_draft}"
 
 
+def verdict_label(verdict: Verdict, grounded: bool) -> str:
+    """State the final Resume Draft's Verdict for the review.md header."""
+    if not grounded:
+        return "No grounded draft"
+    return "Passed" if verdict.passed else "Not passed"
+
+
 def render_review(
-    job_details: JobDetails, verdict: Verdict, reason: StopReason, revisions: int
+    job_details: JobDetails,
+    verdict: Verdict,
+    reason: StopReason,
+    revisions: int,
+    claims: list[Claim],
 ) -> str:
     """Render review.md: a header table, then one section per report part."""
     rows = [
-        ("Verdict", "Passed" if verdict.passed else "Not passed"),
+        ("Verdict", verdict_label(verdict, is_grounded(claims))),
         (
             "Revisions used",
             f"{verdict.revision - 1} of {revisions} further Revisions "
@@ -66,7 +78,10 @@ def render_review(
         ("Key themes", ", ".join(job_details.key_themes)),
     ]
     table = "".join(f"| **{label}** | {value} |\n" for label, value in rows)
-    sections = [render_remaining_critique(verdict)]
+    sections = [
+        render_reworded_claims(claims),
+        render_remaining_critique(verdict),
+    ]
     return (
         f"# Review: {job_details.title}, {job_details.company}\n"
         "\n"
@@ -74,6 +89,27 @@ def render_review(
         "|---|---|\n"
         f"{table}" + "".join(f"\n{section}" for section in sections)
     )
+
+
+def render_reworded_claims(claims: list[Claim]) -> str:
+    """Render every Reworded Claim with its Anchor, reason and rating."""
+    rows = "".join(
+        f"| {_cell(claim.text)} | {_cell(claim.anchor)} | {_cell(claim.reason)} "
+        f"| {'Sound' if claim.rating == 'sound' else 'Stretch'} |\n"
+        for claim in claims
+        if claim.label == "reworded"
+    )
+    if not rows:
+        return f"## Reworded Claims\n\n{NO_ITEMS}"
+    return (
+        "## Reworded Claims\n\n"
+        "| Claim | Anchor | Reason | Rating |\n"
+        f"|---|---|---|---|\n{rows}"
+    )
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 def render_remaining_critique(verdict: Verdict) -> str:
@@ -93,6 +129,7 @@ async def write_out(
     """Write resume.md, job-posting.md and review.md into the job's folder.
 
     This is the only node that writes to disk. A rerun replaces the whole folder.
+    A Resume Draft that isn't grounded is never written: only its review is.
     """
     workspace = state.get("workspace", "")
     if not workspace or not workspace.strip():
@@ -121,12 +158,15 @@ async def write_out(
     folder.mkdir(parents=True)
 
     revisions = state.get("revisions", DEFAULT_REVISIONS)
-    (folder / "resume.md").write_text(
-        render_resume(resume_draft, verdict), encoding="utf-8"
-    )
+    claims = state.get("claims", [])
+    if is_grounded(claims):
+        (folder / "resume.md").write_text(
+            render_resume(resume_draft, verdict), encoding="utf-8"
+        )
     (folder / "job-posting.md").write_text(job_posting, encoding="utf-8")
     (folder / "review.md").write_text(
-        render_review(job_details, verdict, reason, revisions), encoding="utf-8"
+        render_review(job_details, verdict, reason, revisions, claims),
+        encoding="utf-8",
     )
 
     return {"output_dir": str(folder)}

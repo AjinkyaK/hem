@@ -18,6 +18,7 @@ from hem.nodes.review_resume import review_resume
 from hem.nodes.tailor_resume import get_structured_model as tailor_structured_model
 from hem.nodes.tailor_resume import tailor_resume
 from hem.nodes.write_out import write_out
+from hem.review.grounding import get_structured_model as grounding_structured_model
 from hem.review.verdict import stop_reason
 from hem.state import AgentState, RunInput
 
@@ -61,7 +62,13 @@ def build_graph(
             model=tailor_structured_model(chat_model("tailor")),
         ),
     )
-    builder.add_node("review_resume", review_resume)
+    builder.add_node(
+        "review_resume",
+        partial(
+            review_resume,
+            grounding_model=grounding_structured_model(chat_model("grounding_judge")),
+        ),
+    )
     builder.add_node("write_out", write_out)
 
     builder.add_edge(START, "parse_job_posting")
