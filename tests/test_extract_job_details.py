@@ -1,8 +1,11 @@
-"""Unit tests for JobDetails schema validation."""
+"""Unit tests for JobDetails schema and extract_job_details node."""
+
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
 
+from hem.nodes.extract_job_details import extract_job_details
 from hem.types import JobDetails
 
 
@@ -115,3 +118,29 @@ def test_rejects_invalid_experience_level(base_job_details):
     invalid = {**base_job_details, "experienceLevel": "intern"}
     with pytest.raises(ValidationError):
         JobDetails(**invalid)
+
+
+@pytest.mark.asyncio
+async def test_extract_job_details_returns_job_details_from_model(base_job_details):
+    mock_model = AsyncMock()
+    mock_model.ainvoke.return_value = JobDetails(**base_job_details)
+
+    result = await extract_job_details(
+        {"job_posting": "Senior Engineer at Acme Corp"}, model=mock_model
+    )
+
+    assert result == {"job_details": JobDetails(**base_job_details)}
+
+
+@pytest.mark.asyncio
+async def test_extract_job_details_validates_dict_model_output_into_job_details(
+    base_job_details,
+):
+    mock_model = AsyncMock()
+    mock_model.ainvoke.return_value = base_job_details
+
+    result = await extract_job_details(
+        {"job_posting": "Senior Engineer at Acme Corp"}, model=mock_model
+    )
+
+    assert result == {"job_details": JobDetails(**base_job_details)}

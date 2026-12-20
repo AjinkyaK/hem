@@ -32,11 +32,11 @@ async def fetch_and_strip_html(url: str) -> str:
 async def parse_job_posting(
     state: AgentState,
     _config: RunnableConfig | None = None,
-) -> dict:
+) -> AgentState:
     """Parse job_posting: return plain text as-is or fetch and parse if a URL."""
     job_posting = state.get("job_posting", "")
     if not job_posting or not job_posting.strip():
-        raise ValueError("job_posting is required")
+        raise ValueError("parse_job_posting: job_posting is empty")
 
     trimmed_input = job_posting.strip()
     if not is_url(trimmed_input):

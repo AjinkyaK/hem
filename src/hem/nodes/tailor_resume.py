@@ -4,7 +4,7 @@ import json
 from typing import cast
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 
 from hem.models import TAILOR_RESUME_MODEL, build_chat_model
 from hem.prompts.tailor_resume import (
@@ -22,8 +22,8 @@ def get_structured_model():
 async def tailor_resume(
     state: AgentState,
     _config: RunnableConfig | None = None,
-    model=None,
-) -> dict:
+    model: Runnable | None = None,
+) -> AgentState:
     """Generate the initial Resume Draft from the Base Resume and Job Details."""
     base_resume = state.get("base_resume", "")
     if not base_resume or not base_resume.strip():

@@ -61,9 +61,10 @@ async def test_tailor_resume_extracts_resume_draft(base_job_details):
     }
 
     result = await tailor_resume(state, model=mock_model)
-    assert result["resume_draft"] == "# Resume Draft\n\n## Professional summary\n..."
-    assert result["revision"] == 1
-    assert "user_feedback" not in result
+    assert result == {
+        "resume_draft": "# Resume Draft\n\n## Professional summary\n...",
+        "revision": 1,
+    }
     assert mock_model.ainvoke.await_count == 1
 
 

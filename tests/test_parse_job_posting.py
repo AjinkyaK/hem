@@ -31,14 +31,14 @@ def test_is_url():
 async def test_returns_plain_text_unchanged_when_not_url():
     state: AgentState = {**BASE_STATE, "job_posting": "Senior Engineer at Acme Corp..."}
     result = await parse_job_posting(state)
-    assert result["job_posting"] == "Senior Engineer at Acme Corp..."
+    assert result == {"job_posting": "Senior Engineer at Acme Corp..."}
 
 
 @pytest.mark.asyncio
 async def test_returns_plain_text_unchanged_for_non_http_protocols():
     state: AgentState = {**BASE_STATE, "job_posting": "ftp://jobs.example.com/spec.txt"}
     result = await parse_job_posting(state)
-    assert result["job_posting"] == "ftp://jobs.example.com/spec.txt"
+    assert result == {"job_posting": "ftp://jobs.example.com/spec.txt"}
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ async def test_fetches_and_strips_html_when_input_is_url():
                 "job_posting": "https://jobs.example.com/posting/123",
             }
             result = await parse_job_posting(state)
-            assert result["job_posting"] == "Job posting text here"
+            assert result == {"job_posting": "Job posting text here"}
             mock_get.assert_called_once_with(
                 "https://jobs.example.com/posting/123", follow_redirects=True
             )
@@ -78,7 +78,7 @@ async def test_handles_urls_with_leading_and_trailing_whitespace():
                 "job_posting": "   https://jobs.example.com/posting/123   ",
             }
             result = await parse_job_posting(state)
-            assert result["job_posting"] == "Job posting text here"
+            assert result == {"job_posting": "Job posting text here"}
             mock_get.assert_called_once_with(
                 "https://jobs.example.com/posting/123", follow_redirects=True
             )
@@ -114,14 +114,14 @@ async def test_throws_when_fetch_network_call_rejects():
 @pytest.mark.asyncio
 async def test_throws_when_job_posting_empty():
     state: AgentState = {**BASE_STATE, "job_posting": ""}
-    with pytest.raises(ValueError, match="job_posting is required"):
+    with pytest.raises(ValueError, match="parse_job_posting: job_posting is empty"):
         await parse_job_posting(state)
 
 
 @pytest.mark.asyncio
 async def test_throws_when_job_posting_whitespace_only():
     state: AgentState = {**BASE_STATE, "job_posting": "   \n\t  "}
-    with pytest.raises(ValueError, match="job_posting is required"):
+    with pytest.raises(ValueError, match="parse_job_posting: job_posting is empty"):
         await parse_job_posting(state)
 
 
