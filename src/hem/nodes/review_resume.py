@@ -3,6 +3,8 @@
 from langchain_core.runnables import Runnable, RunnableConfig
 
 from hem.review.code_checks import run_code_checks
+from hem.review.fit import get_structured_model as get_fit_model
+from hem.review.fit import judge_fit
 from hem.review.grounding import grounding_critique, judge_grounding
 from hem.review.verdict import merge_verdict
 from hem.state import AgentState
@@ -13,6 +15,7 @@ async def review_resume(
     state: AgentState,
     _config: RunnableConfig | None = None,
     grounding_model: Runnable | None = None,
+    fit_model: Runnable | None = None,
 ) -> AgentState:
     """Review the latest Resume Draft and record its Verdict.
 
@@ -35,11 +38,24 @@ async def review_resume(
     revision = state.get("revision")
     if revision is None:
         raise ValueError("review_resume: revision is null")
+    checklist = state.get("checklist")
+    if checklist is None:
+        raise ValueError("review_resume: checklist is null")
 
     claims = await judge_grounding(resume_draft, portfolio, grounding_model)
+    fit = await judge_fit(
+        resume_draft,
+        portfolio,
+        checklist,
+        fit_model if fit_model is not None else get_fit_model(),
+    )
     critique: list[CritiqueItem] = [
         *run_code_checks(resume_draft, portfolio, portfolio_facts, brief_settings),
         *grounding_critique(claims),
-        # Later stages (grounding judge, fit judge) add their items here.
+        *fit.critique,
     ]
-    return {"verdict": merge_verdict(revision, critique), "claims": claims}
+    verdict = merge_verdict(revision, critique)
+    return {
+        "verdict": verdict.model_copy(update={"checklist": fit.results}),
+        "claims": claims,
+    }

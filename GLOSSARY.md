@@ -60,6 +60,10 @@ _Avoid_: unsupported claim, hallucination
 **Gap**:
 A requirement in the Job Details that no project in the Portfolio could support, even reworded.
 
+**Checklist**:
+The fixed list of single requirements drawn from the Job Details, each a "must" or a "should", that every Review judges a Resume Draft's fit against.
+_Avoid_: rubric, requirements list
+
 **Resume Draft**:
 A markdown resume produced for one Job Posting.
 _Avoid_: tailored resume
@@ -97,7 +101,7 @@ Portfolio + Job Posting → Job Details → Tailoring → Resume Draft → Revie
 - Tailoring turns a Portfolio and Job Details into a Resume Draft at Revision 1.
 - Every Resume Draft goes through Review.
 - A Critique on a Resume Draft produces the next Resume Draft, at Revision + 1.
-- Review ends in a Verdict: pass, or a Critique. A Resume Draft passes when it has no Invented Claim and meets every requirement in the Job Details that is not a Gap.
+- Review ends in a Verdict: pass, or a Critique. A Resume Draft passes when it has no Invented Claim and meets every "must" item on the Checklist that is not a Gap.
 - A Stretch earns a Critique item but does not by itself stop a Resume Draft passing.
 - Revisions stop when a Resume Draft passes, the Revision limit is reached, or a Critique repeats the previous one.
 - The Applicant reads the final Resume Draft before sending it; Review does not replace that read.

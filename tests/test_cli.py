@@ -1,6 +1,7 @@
 """Tests for the CLI: flag parsing and the outcome to exit-code mapping."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -122,3 +123,44 @@ def test_the_old_resume_flag_is_gone():
     with pytest.raises(SystemExit) as exited:
         main(["tailor", "posting text", "--resume", "base.md"], run=FakeRun())
     assert exited.value.code == 2
+
+
+def test_poor_fit_threshold_flag_sets_the_poor_fit_threshold():
+    run = FakeRun()
+
+    main(
+        ["tailor", "posting text", "--workspace", "/ws", "--poor-fit-threshold", "0.7"],
+        run=run,
+    )
+
+    assert run.calls == [
+        ("posting text", Path("/ws"), RunSettings(poor_fit_threshold=0.7))
+    ]
+
+
+def test_poor_fit_threshold_defaults_to_one_half():
+    run = FakeRun()
+
+    main(["tailor", "posting text"], run=run)
+
+    assert run.calls[0][2].poor_fit_threshold == 0.5
+
+
+@pytest.mark.parametrize("value", ["-0.1", "1.5", "half"])
+def test_poor_fit_threshold_must_be_a_share_from_zero_to_one(value: str):
+    with pytest.raises(SystemExit) as exited:
+        main(["tailor", "posting text", "--poor-fit-threshold", value], run=FakeRun())
+    assert exited.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("poor_fit", "line"), [(True, "Poor fit"), (False, "Good fit")]
+)
+def test_summary_states_whether_the_job_posting_is_a_poor_fit(
+    capsys, poor_fit: bool, line: str
+):
+    outcome = replace(outcome_of(RunStatus.PASSED), poor_fit=poor_fit)
+
+    main(["tailor", "posting text"], run=FakeRun(outcome=outcome))
+
+    assert f"Fit: {line}" in capsys.readouterr().out

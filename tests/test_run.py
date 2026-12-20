@@ -2,6 +2,7 @@
 
 import shutil
 from collections.abc import Sequence
+from itertools import repeat
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -13,7 +14,13 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from hem.errors import InputError
 from hem.models import Role
 from hem.run import RunOutcome, RunSettings, RunStatus, StopReason, run_tailor
-from hem.types import GroundingOutput, JobDetails, TailorOutput
+from hem.types import (
+    Checklist,
+    FitJudgment,
+    GroundingOutput,
+    JobDetails,
+    TailorOutput,
+)
 
 EXAMPLE_WORKSPACE = Path(__file__).parent.parent / "examples" / "workspace"
 SAMPLE_FOLDER = Path("resumes") / "lumen-freight" / "staff-platform-engineer"
@@ -86,16 +93,64 @@ GROUNDED = grounding_reply(
 )
 
 
+CHECKLIST = [
+    {"requirement": "8+ years of experience", "priority": "must", "kind": "fixed_fact"},
+    {"requirement": "Kubernetes", "priority": "must", "kind": "fixed_fact"},
+    {
+        "requirement": "Infrastructure as code (Terraform or similar)",
+        "priority": "must",
+        "kind": "capability",
+    },
+    {
+        "requirement": "Service mesh (Istio or Linkerd)",
+        "priority": "must",
+        "kind": "fixed_fact",
+    },
+    {
+        "requirement": "Mentoring and technical direction",
+        "priority": "should",
+        "kind": "capability",
+    },
+    {"requirement": "Go", "priority": "should", "kind": "fixed_fact"},
+]
+"""The example posting's checklist: items R1 to R6, with R4 a Gap."""
+
+FIT = {"R4": "not_met"}
+"""The fit judge's default: every item met directly but the service mesh Gap."""
+
+
+def fit_reply(checklist: list[dict[str, str]], fit: dict[str, str]):
+    return structured_reply(
+        FitJudgment,
+        results=[
+            {
+                "id": f"R{number}",
+                "result": fit.get(f"R{number}", "met_directly"),
+                "reason": "judged",
+            }
+            for number in range(1, len(checklist) + 1)
+        ],
+    )
+
+
 def fake_models(
-    *drafts: str, grounding: Sequence[AIMessage] = (), **job: str
+    *drafts: str,
+    grounding: Sequence[AIMessage] = (),
+    checklist: list[dict[str, str]] | None = None,
+    fit: dict[str, str] | None = None,
+    **job: str,
 ) -> dict[Role, ScriptedChatModel]:
     """Script one Job Details reply, and one tailor and judge reply per Revision.
 
-    The grounding judge finds every draft grounded unless `grounding` says otherwise.
+    The grounding judge finds every draft grounded unless `grounding` says
+    otherwise. The checklist model replies once with `checklist`, and the fit
+    judge gives the same `fit` results (item id to result) at every Review.
     """
     drafts = drafts or (PASSING_DRAFT,)
+    items = checklist if checklist is not None else CHECKLIST
     return {
         "extract": scripted(job_details_reply(**job)),
+        "checklist": scripted(structured_reply(Checklist, items=items)),
         "tailor": scripted(
             *(
                 structured_reply(TailorOutput, thinking="plan", resume=draft)
@@ -103,6 +158,9 @@ def fake_models(
             )
         ),
         "grounding_judge": scripted(*(grounding or [GROUNDED] * len(drafts))),
+        "fit_judge": ScriptedChatModel(
+            messages=repeat(fit_reply(items, fit if fit is not None else FIT))
+        ),
     }
 
 
@@ -154,7 +212,23 @@ async def test_run_copies_the_job_posting_and_writes_a_review_report(
         "|---|---|\n"
         "| **Verdict** | Passed |\n"
         "| **Revisions used** | 0 of 3 further Revisions (stopped: passed) |\n"
+        '| **Fit** | Good fit (Gaps: 1 of 4 "must" items) |\n'
         "| **Key themes** | internal developer platform, event-driven systems |\n"
+        "\n"
+        "## Gaps\n"
+        "\n"
+        "- **must: Service mesh (Istio or Linkerd).** No Anchor in the Portfolio.\n"
+        "\n"
+        "## Checklist\n"
+        "\n"
+        "| Item | Priority | Result |\n"
+        "|---|---|---|\n"
+        "| 8+ years of experience | must (Fixed Fact) | Met |\n"
+        "| Kubernetes | must (Fixed Fact) | Met |\n"
+        "| Infrastructure as code (Terraform or similar) | must | Met directly |\n"
+        "| Service mesh (Istio or Linkerd) | must (Fixed Fact) | Gap |\n"
+        "| Mentoring and technical direction | should | Met directly |\n"
+        "| Go | should (Fixed Fact) | Met |\n"
         "\n"
         "## Reworded Claims\n"
         "\n"
@@ -225,7 +299,7 @@ async def test_missing_portfolio_is_an_input_error_before_any_model_call(
 
     with pytest.raises(InputError, match=r"portfolio\.md"):
         await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
-    assert [len(model.received) for model in models.values()] == [0, 0, 0]
+    assert_no_model_calls(models)
 
 
 def assert_no_model_calls(models: dict[Role, ScriptedChatModel]) -> None:
@@ -441,6 +515,7 @@ async def test_run_reports_one_progress_line_per_finished_node(workspace: Path):
     assert lines == [
         "✓ parse_job_posting",
         "✓ extract_job_details",
+        "✓ build_checklist",
         "✓ tailor_resume (Revision 1)",
         "✓ review_resume (Revision 1: passed)",
         "✓ write_out",
@@ -701,6 +776,7 @@ async def test_revisions_setting_caps_the_further_revisions(workspace: Path):
     assert lines == [
         "✓ parse_job_posting",
         "✓ extract_job_details",
+        "✓ build_checklist",
         "✓ tailor_resume (Revision 1)",
         "✓ review_resume (Revision 1: Critique, 1 blocking)",
         "✓ tailor_resume (Revision 2)",
@@ -720,6 +796,238 @@ async def test_a_large_revision_cap_is_not_cut_short_by_the_step_limit(
     )
 
     assert (outcome.revisions_used, outcome.stop_reason) == (12, StopReason.CAP)
+
+
+async def test_gaps_are_reported_but_do_not_block_a_pass(workspace: Path):
+    outcome = await run_tailor(
+        JOB_POSTING, workspace, RunSettings(), models=fake_models()
+    )
+
+    assert outcome.status == RunStatus.PASSED
+    review = read(outcome.output_dir, "review.md")
+    assert (
+        "## Gaps\n\n- **must: Service mesh (Istio or Linkerd).** "
+        "No Anchor in the Portfolio.\n"
+    ) in review
+    assert "| Service mesh (Istio or Linkerd) | must (Fixed Fact) | Gap |" in review
+
+
+async def review_with_fit(
+    workspace: Path, fit: dict[str, str], checklist: list[dict[str, str]] | None = None
+) -> tuple[RunOutcome, str]:
+    """Review the passing draft once, with the fit judge's results scripted."""
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models=fake_models(checklist=checklist, fit=fit),
+    )
+    return outcome, read(outcome.output_dir, "review.md")
+
+
+def critique_lines(review: str) -> list[str]:
+    return [line for line in review.splitlines() if line.startswith("- **C")]
+
+
+async def test_an_unmet_must_item_that_is_not_a_gap_blocks_a_pass(workspace: Path):
+    outcome, review = await review_with_fit(
+        workspace, {"R3": "not_met", "R4": "not_met"}
+    )
+
+    assert outcome.status == RunStatus.GROUNDED_NOT_PASSED
+    assert (
+        "| Infrastructure as code (Terraform or similar) | must | Not met |" in review
+    )
+    [item] = critique_lines(review)
+    assert "blocking" in item
+    assert "Infrastructure as code" in item
+
+
+async def test_an_unmet_should_item_is_minor_and_does_not_block_a_pass(
+    workspace: Path,
+):
+    outcome, review = await review_with_fit(
+        workspace, {"R4": "not_met", "R5": "not_met"}
+    )
+
+    assert outcome.status == RunStatus.PASSED
+    assert "| Mentoring and technical direction | should | Not met |" in review
+    [item] = critique_lines(review)
+    assert "minor" in item
+    assert "Mentoring and technical direction" in item
+
+
+async def test_a_fixed_fact_item_cannot_be_met_by_rewording(workspace: Path):
+    outcome, review = await review_with_fit(
+        workspace, {"R2": "met_by_rewording", "R4": "not_met"}
+    )
+
+    assert outcome.status == RunStatus.GROUNDED_NOT_PASSED
+    assert "| Kubernetes | must (Fixed Fact) | Not met |" in review
+    [item] = critique_lines(review)
+    assert "blocking" in item
+    assert "can't be met by rewording" in item
+
+
+async def test_a_capability_item_can_be_met_by_rewording(workspace: Path):
+    outcome, review = await review_with_fit(
+        workspace, {"R3": "met_by_rewording", "R4": "not_met"}
+    )
+
+    assert outcome.status == RunStatus.PASSED
+    assert (
+        "| Infrastructure as code (Terraform or similar) | must | Met by rewording |"
+        in review
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "row"),
+    [
+        pytest.param(
+            {"requirement": "10+ years of experience", "kind": "fixed_fact"},
+            "| 10+ years of experience | should (Fixed Fact) | Gap |",
+            id="more-years-than-the-portfolio",
+        ),
+        pytest.param(
+            {"requirement": "Kafka", "kind": "fixed_fact", "gap": True},
+            "| Kafka | should (Fixed Fact) | Not met |",
+            id="portfolio-technology-the-model-called-a-gap",
+        ),
+        pytest.param(
+            {"requirement": "Active security clearance", "kind": "fixed_fact"},
+            "| Active security clearance | should (Fixed Fact) | Not met |",
+            id="left-to-the-checklist-model-no-gap",
+        ),
+        pytest.param(
+            {
+                "requirement": "Active security clearance",
+                "kind": "fixed_fact",
+                "gap": True,
+            },
+            "| Active security clearance | should (Fixed Fact) | Gap |",
+            id="left-to-the-checklist-model-gap",
+        ),
+        pytest.param(
+            {
+                "requirement": "Workflow orchestration",
+                "kind": "capability",
+                "gap": True,
+            },
+            "| Workflow orchestration | should | Not met |",
+            id="capability-never-pre-marked",
+        ),
+    ],
+)
+async def test_fixed_fact_items_are_pre_marked_as_gaps_against_the_portfolio(
+    workspace: Path, item: dict[str, object], row: str
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models={
+            **fake_models(fit={"R1": "not_met"}),
+            "checklist": scripted(
+                structured_reply(Checklist, items=[{"priority": "should", **item}])
+            ),
+        },
+    )
+
+    assert row in read(outcome.output_dir, "review.md")
+
+
+async def test_a_pre_marked_gap_the_draft_meets_is_no_longer_a_gap(workspace: Path):
+    _, review = await review_with_fit(workspace, {})
+
+    assert "| Service mesh (Istio or Linkerd) | must (Fixed Fact) | Met |" in review
+    assert "## Gaps\n\nNone.\n" in review
+
+
+POOR_FIT_CHECKLIST = [
+    *CHECKLIST,
+    {"requirement": "Rust", "priority": "must", "kind": "fixed_fact"},
+    {"requirement": "Scala", "priority": "must", "kind": "fixed_fact"},
+    {"requirement": "Erlang", "priority": "must", "kind": "fixed_fact"},
+]
+"""Seven "must" items, four of them Gaps (R4, R7, R8, R9)."""
+
+POOR_FIT = {"R4": "not_met", "R7": "not_met", "R8": "not_met", "R9": "not_met"}
+
+
+async def test_a_poor_fit_is_still_tailored_with_a_poor_fit_banner(workspace: Path):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(),
+        models=fake_models(checklist=POOR_FIT_CHECKLIST, fit=POOR_FIT),
+    )
+
+    assert outcome == RunOutcome(
+        status=RunStatus.PASSED,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=0,
+        revisions_used=0,
+        stop_reason=StopReason.PASSED,
+        poor_fit=True,
+    )
+    resume = read(outcome.output_dir, "resume.md")
+    banner = resume.splitlines()[0]
+    assert banner.startswith("> **Poor fit.**")
+    assert "4 of 7" in banner
+    assert resume.endswith(PASSING_DRAFT)
+    review = read(outcome.output_dir, "review.md")
+    assert '| **Fit** | Poor fit (Gaps: 4 of 7 "must" items) |' in review
+
+
+async def test_poor_fit_threshold_setting_decides_what_is_a_poor_fit(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(poor_fit_threshold=0.6),
+        models=fake_models(checklist=POOR_FIT_CHECKLIST, fit=POOR_FIT),
+    )
+
+    assert outcome.poor_fit is False
+    assert read(outcome.output_dir, "resume.md") == PASSING_DRAFT
+    review = read(outcome.output_dir, "review.md")
+    assert '| **Fit** | Good fit (Gaps: 4 of 7 "must" items) |' in review
+
+
+async def test_the_fit_judge_sees_the_checklist_draft_and_portfolio_but_never_the_brief(
+    workspace: Path,
+):
+    marker = "Lean hard into platform leadership for this search."
+    brief = workspace / "brief.md"
+    brief.write_text(f"{brief.read_text(encoding='utf-8')}\n{marker}\n", "utf-8")
+    models = fake_models()
+
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    portfolio = (workspace / "portfolio.md").read_text(encoding="utf-8")
+    [messages] = models["fit_judge"].received
+    seen = "\n".join(str(message.content) for message in messages)
+    assert marker not in seen
+    assert portfolio in seen
+    assert PASSING_DRAFT in seen
+    assert "Service mesh (Istio or Linkerd)" in seen
+    [tailor_messages] = models["tailor"].received
+    assert marker in str(tailor_messages[0].content)
+
+
+async def test_the_tailor_receives_the_checklist_with_its_gaps(workspace: Path):
+    models = fake_models()
+
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    [[_, user]] = models["tailor"].received
+    lines = str(user.content).splitlines()
+    [mesh] = [line for line in lines if "Service mesh (Istio or Linkerd)" in line]
+    assert "Gap" in mesh
+    [kubernetes] = [line for line in lines if line.endswith(" Kubernetes")]
+    assert "Gap" not in kubernetes
 
 
 FABRICATED_ANCHOR = grounding_reply(

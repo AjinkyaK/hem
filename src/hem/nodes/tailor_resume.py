@@ -12,6 +12,7 @@ from hem.prompts.tailor_resume import (
     REVISION_REQUEST,
     TAILOR_RESUME_SYSTEM_PROMPT,
 )
+from hem.review.fit import render_checklist
 from hem.state import AgentState
 from hem.types import JobDetails, TailorOutput, Verdict
 
@@ -82,6 +83,9 @@ async def tailor_resume(
         details_str = str(job_details)
 
     user_parts = [f"Job Details:\n{details_str}"]
+    checklist = state.get("checklist")
+    if checklist is not None:
+        user_parts.append(_block("checklist", render_checklist(checklist)))
     verdict = state.get("verdict")
     previous_draft = state.get("resume_draft")
     if verdict is not None and previous_draft:

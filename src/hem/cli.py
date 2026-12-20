@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from hem.errors import InputError
+from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD
 from hem.review.verdict import DEFAULT_REVISIONS
 from hem.run import (
     INPUT_ERROR_EXIT_CODE,
@@ -51,6 +52,17 @@ def revision_count(text: str) -> int:
     return value
 
 
+def poor_fit_share(text: str) -> float:
+    """Parse `--poor-fit-threshold`: a share from 0 to 1."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"must be from 0 to 1, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the `hem` argument parser."""
     parser = argparse.ArgumentParser(
@@ -79,6 +91,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     tailor.add_argument(
+        "--poor-fit-threshold",
+        type=poor_fit_share,
+        default=DEFAULT_POOR_FIT_THRESHOLD,
+        help=(
+            "Report a poor fit when Gaps cover more than this share of the "
+            f'"must" items (default: {DEFAULT_POOR_FIT_THRESHOLD})'
+        ),
+    )
+    tailor.add_argument(
         "--name", default=None, help="Suffix for the output folder name"
     )
     return parser
@@ -98,7 +119,11 @@ def main(argv: Sequence[str] | None = None, run: RunTailor | None = None) -> int
     run_fn: RunTailor = run if run is not None else run_tailor
     workspace = args.workspace if args.workspace is not None else Path.cwd()
 
-    settings = RunSettings(name=args.name, revisions=args.revisions)
+    settings = RunSettings(
+        name=args.name,
+        revisions=args.revisions,
+        poor_fit_threshold=args.poor_fit_threshold,
+    )
 
     try:
         outcome = asyncio.run(run_fn(args.job, workspace, settings, on_progress=print))
@@ -117,6 +142,7 @@ def summary(outcome: RunOutcome, settings: RunSettings) -> str:
         f"Revisions used: {outcome.revisions_used} of {settings.revisions} "
         "further Revisions\n"
         f"Stop reason: {outcome.stop_reason}\n"
+        f"Fit: {'Poor fit' if outcome.poor_fit else 'Good fit'}\n"
         f"Output folder: {outcome.output_dir}"
     )
 
