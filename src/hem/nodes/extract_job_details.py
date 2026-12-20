@@ -5,7 +5,7 @@ from typing import TypedDict
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 from pydantic import SecretStr
 
 from hem.prompts.extract_job_details import (
@@ -40,8 +40,8 @@ def get_structured_model():
 async def extract_job_details(
     state: AgentState,
     _config: RunnableConfig | None = None,
-    model=None,
-) -> dict:
+    model: Runnable | None = None,
+) -> AgentState:
     """Extract 14 structured Job Details fields from job_posting."""
     job_posting = state.get("job_posting", "")
     if not job_posting or not job_posting.strip():
@@ -55,4 +55,7 @@ async def extract_job_details(
         ]
     )
 
-    return {"job_details": result}
+    job_details = (
+        result if isinstance(result, JobDetails) else JobDetails.model_validate(result)
+    )
+    return {"job_details": job_details}
