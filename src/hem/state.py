@@ -6,7 +6,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
-from hem.types import BriefSettings, JobDetails, PortfolioFacts, Verdict
+from hem.types import BriefSettings, Claim, JobDetails, PortfolioFacts, Verdict
 
 
 class RunInput(TypedDict, total=False):
@@ -30,4 +30,5 @@ class AgentState(RunInput, total=False):
     resume_draft: str | None
     revision: int
     verdict: Verdict | None
+    claims: list[Claim]
     output_dir: str

@@ -1,8 +1,9 @@
 """Node that reviews a Resume Draft and merges its stages into one Verdict."""
 
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig
 
 from hem.review.code_checks import run_code_checks
+from hem.review.grounding import grounding_critique, judge_grounding
 from hem.review.verdict import merge_verdict
 from hem.state import AgentState
 from hem.types import CritiqueItem
@@ -11,6 +12,7 @@ from hem.types import CritiqueItem
 async def review_resume(
     state: AgentState,
     _config: RunnableConfig | None = None,
+    grounding_model: Runnable | None = None,
 ) -> AgentState:
     """Review the latest Resume Draft and record its Verdict.
 
@@ -34,8 +36,10 @@ async def review_resume(
     if revision is None:
         raise ValueError("review_resume: revision is null")
 
+    claims = await judge_grounding(resume_draft, portfolio, grounding_model)
     critique: list[CritiqueItem] = [
         *run_code_checks(resume_draft, portfolio, portfolio_facts, brief_settings),
+        *grounding_critique(claims),
         # Later stages (grounding judge, fit judge) add their items here.
     ]
-    return {"verdict": merge_verdict(revision, critique)}
+    return {"verdict": merge_verdict(revision, critique), "claims": claims}
