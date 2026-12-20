@@ -51,6 +51,7 @@ Write a comment only for a reason the code can't show: a library gotcha, a behav
 ## Tests
 
 - Test new behaviour through the run entry point (`run_tailor` in `run.py`), in `tests/test_run.py`: copy `examples/workspace/` into `tmp_path`, pass the Job Posting as pasted text, inject a scripted fake model per role (`tests/fakes.py`), and assert the run outcome and the files written. Never assert which node ran, the state's shape or prompt text.
+  - Exception: where the spec mandates which inputs reach a model, or where they sit (the judges never see the Brief, the Portfolio and Brief sit verbatim in the tailor's system prompt), a test may assert that an input reaches or stays out of a model's messages. It never asserts the prompt's own wording.
 - Test the CLI only for flag parsing and the outcome to exit-code mapping, with the run function replaced.
 - One file per module, `tests/test_<module>.py`, of plain `test_<behaviour>` functions whose names read as a sentence.
 - Build `JobDetails` from the `base_job_details` fixture in `tests/conftest.py`.
