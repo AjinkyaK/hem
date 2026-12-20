@@ -93,7 +93,7 @@ Read the Portfolio and answer:
 - Which facts are initially weak or irrelevant, but could be reworded to match the Job Posting's themes? (See 1.2a.)
 - Which facts are genuinely irrelevant with no rewording angle? These are true cuts.
 - Which must-have skills from the Job Posting appear in the Portfolio? Where exactly?
-- Which must-have skills are completely absent? These are Gaps: acknowledge them, never fill them.
+- Which must-have skills have no Anchor in the Portfolio? These are Gaps. A Gap means "no Anchor found", not "banned topic": use a real Anchor if you find one, and never fill a Gap by inventing.
 
 ### 1.2a Rewording: attempt before cutting
 

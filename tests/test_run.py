@@ -298,6 +298,22 @@ async def test_folder_names_are_lowercase_hyphenated_slugs(workspace: Path):
     )
 
 
+async def test_a_company_or_title_with_no_letters_gets_a_fallback_folder_name(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(),
+        models=fake_models(title="???", company="---"),
+    )
+
+    folder = workspace / "resumes" / "unknown-company" / "unknown-title"
+    assert outcome.output_dir == folder
+    assert (folder / "resume.md").is_file()
+    assert (workspace / "portfolio.md").is_file()
+
+
 async def test_missing_portfolio_is_an_input_error_before_any_model_call(
     workspace: Path,
 ):
@@ -477,6 +493,21 @@ async def test_unreachable_job_posting_url_is_an_input_error_before_any_model_ca
         await run_tailor(
             "https://jobs.example.com/1", workspace, RunSettings(), models=models
         )
+    assert_no_model_calls(models)
+
+
+@pytest.mark.parametrize("job", ["   ", "empty-file"])
+async def test_a_blank_job_posting_is_an_input_error_before_any_model_call(
+    workspace: Path, tmp_path: Path, job: str
+):
+    if job == "empty-file":
+        empty = tmp_path / "posting.txt"
+        empty.write_text("", encoding="utf-8")
+        job = str(empty)
+    models = fake_models()
+
+    with pytest.raises(InputError, match="Job Posting"):
+        await run_tailor(job, workspace, RunSettings(), models=models)
     assert_no_model_calls(models)
 
 

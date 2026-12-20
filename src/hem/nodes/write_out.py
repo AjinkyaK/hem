@@ -22,6 +22,9 @@ NOT_PASSED_BANNER = (
     "before you send it."
 )
 
+UNKNOWN_COMPANY = "unknown-company"
+UNKNOWN_TITLE = "unknown-title"
+
 
 def slugify(text: str) -> str:
     """Lowercase text and join its alphanumeric runs with hyphens."""
@@ -30,13 +33,9 @@ def slugify(text: str) -> str:
 
 def output_folder(workspace: Path, job_details: JobDetails, name: str | None) -> Path:
     """Return `resumes/<company>/<title>[-<name>]/` inside the Workspace."""
-    company = slugify(job_details.company)
-    title = slugify(job_details.title)
     # An empty slug would point the folder at a parent, which a rerun then deletes.
-    if not company or not title:
-        raise ValueError(
-            "write_out: job_details company and title need a letter or digit"
-        )
+    company = slugify(job_details.company) or UNKNOWN_COMPANY
+    title = slugify(job_details.title) or UNKNOWN_TITLE
     if name:
         suffix = slugify(name)
         if suffix:

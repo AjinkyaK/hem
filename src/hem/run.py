@@ -8,6 +8,7 @@ from pathlib import Path
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
+from hem.errors import InputError
 from hem.graph import build_graph
 from hem.models import Role
 from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD, is_poor_fit
@@ -58,14 +59,22 @@ class RunOutcome:
 
 
 def read_job_input(job: str) -> str:
-    """Return the file's text when `job` names a file, else `job` itself."""
+    """Return the file's text when `job` names a file, else `job` itself.
+
+    Raises:
+        InputError: The Job Posting, pasted or read from the file, is blank.
+    """
     path = Path(job)
     try:
         is_file = path.is_file()
     except (OSError, ValueError):
         # Pasted posting text can be too long or hold characters a path can't.
         is_file = False
-    return path.read_text(encoding="utf-8") if is_file else job
+    text = path.read_text(encoding="utf-8") if is_file else job
+    if not text.strip():
+        source = f"the file {path}" if is_file else "the pasted text"
+        raise InputError(f"No Job Posting: {source} is blank.")
+    return text
 
 
 def recursion_limit(revisions: int) -> int:
