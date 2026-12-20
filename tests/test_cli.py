@@ -68,6 +68,15 @@ def test_exit_code_comes_from_the_run_outcome():
     assert main(["tailor", "posting text"], run=FakeRun(outcome=outcome)) == 1
 
 
+def test_no_grounded_draft_is_named_in_the_summary(capsys):
+    outcome = outcome_of(RunStatus.NO_GROUNDED_DRAFT, exit_code=1)
+
+    exit_code = main(["tailor", "posting text"], run=FakeRun(outcome=outcome))
+
+    assert exit_code == 1
+    assert "Verdict: No grounded draft" in capsys.readouterr().out
+
+
 def test_revisions_flag_sets_the_further_revisions_allowed():
     run = FakeRun()
 

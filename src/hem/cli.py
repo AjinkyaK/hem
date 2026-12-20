@@ -21,6 +21,7 @@ from hem.run import (
 VERDICTS: dict[RunStatus, str] = {
     RunStatus.PASSED: "Passed",
     RunStatus.GROUNDED_NOT_PASSED: "Not passed",
+    RunStatus.NO_GROUNDED_DRAFT: "No grounded draft",
 }
 """How the summary states each run status."""
 

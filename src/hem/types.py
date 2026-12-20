@@ -268,3 +268,37 @@ class Verdict(BaseModel):
         return sum(
             result.met and result.item.priority == priority for result in self.checklist
         )
+
+
+ClaimLabel = Literal["direct", "reworded", "invented"]
+"""How a Claim stands against the Portfolio."""
+
+RewordingRating = Literal["sound", "stretch"]
+"""Whether a Reworded Claim stays within what its Anchor supports."""
+
+
+class Claim(BaseModel):
+    """One Claim in a Resume Draft, labelled against the Portfolio."""
+
+    model_config = ConfigDict(frozen=True)
+
+    section: str = Field(description="The draft section the Claim sits in.")
+    text: str = Field(description="The Claim, quoted word for word from the draft.")
+    label: ClaimLabel
+    anchor: str = Field(
+        description="The Portfolio quote the Claim rests on, word for word; "
+        "empty when there is none."
+    )
+    reason: str = Field(
+        default="",
+        description="For a Reworded or Invented Claim, one line on why.",
+    )
+    rating: RewordingRating | None = Field(
+        default=None, description="For a Reworded Claim only."
+    )
+
+
+class GroundingOutput(BaseModel):
+    """Structured output of the grounding judge: every Claim in the draft."""
+
+    claims: list[Claim]

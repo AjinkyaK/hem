@@ -11,6 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from hem.graph import build_graph
 from hem.models import Role
 from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD, is_poor_fit
+from hem.review.grounding import is_grounded
 from hem.review.verdict import DEFAULT_REVISIONS, StopReason, stop_reason
 from hem.state import AgentState, RunInput
 from hem.types import Verdict
@@ -23,13 +24,14 @@ class RunStatus(StrEnum):
     """How far a run's Resume Draft can be trusted."""
 
     PASSED = "passed"
-    # Until the grounding judge runs, every Resume Draft counts as grounded.
     GROUNDED_NOT_PASSED = "grounded_not_passed"
+    NO_GROUNDED_DRAFT = "no_grounded_draft"
 
 
 EXIT_CODES: dict[RunStatus, int] = {
     RunStatus.PASSED: 0,
     RunStatus.GROUNDED_NOT_PASSED: 0,
+    RunStatus.NO_GROUNDED_DRAFT: 1,
 }
 """The CLI exit code for each run status."""
 
@@ -90,8 +92,10 @@ def progress_line(node: str, update: AgentState | None) -> str:
     return f"✓ {node}"
 
 
-def run_status(verdict: Verdict) -> RunStatus:
+def run_status(verdict: Verdict, grounded: bool) -> RunStatus:
     """Return how far the final Resume Draft can be trusted."""
+    if not grounded:
+        return RunStatus.NO_GROUNDED_DRAFT
     return RunStatus.PASSED if verdict.passed else RunStatus.GROUNDED_NOT_PASSED
 
 
@@ -101,7 +105,7 @@ def run_outcome(state: AgentState) -> RunOutcome:
     reason = stop_reason(state)
     if verdict is None or reason is None:
         raise ValueError("run ended before its Resume Draft got a Verdict")
-    status = run_status(verdict)
+    status = run_status(verdict, is_grounded(state.get("claims", [])))
     return RunOutcome(
         status=status,
         output_dir=Path(state.get("output_dir", "")),

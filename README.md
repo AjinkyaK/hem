@@ -20,7 +20,7 @@ Exit codes: `0` when a Resume Draft was written (passed or not), `2` for input o
 
 - **run entry point** (`run.py`): reads the job input, loads the Workspace, runs the graph in one streaming call, and returns the run outcome (status, Revisions used, stop reason, output folder, exit code). The CLI (`cli.py`) is a thin argparse wrapper around it.
 - **Workspace loader** (`workspace.py`): reads `portfolio.md` and `brief.md`, splits each into YAML front matter and a markdown body, and validates them against the pydantic models in `types.py`. Errors name the file and the bad key, heading or date.
-- **graph factory** (`graph.py`): `build_graph(models)` builds the graph from a role -> chat model mapping (roles `extract`, `checklist`, `tailor` and `fit_judge`, defaults in `models.py`). The module-level `graph` that `langgraph.json` and LangGraph Studio load uses the default models. There is no checkpointer.
+- **graph factory** (`graph.py`): `build_graph(models)` builds the graph from a role -> chat model mapping (roles `extract`, `checklist`, `tailor`, `grounding_judge` and `fit_judge`, defaults in `models.py`). The module-level `graph` that `langgraph.json` and LangGraph Studio load uses the default models. There is no checkpointer.
 - **parse_job_posting**: Detects whether the input is a URL or raw text; fetches and extracts clean article text using `httpx` and `trafilatura`.
 - **extract_job_details**: Uses Claude structured output (`pydantic` v2 `JobDetails`) to extract Job Details from the Job Posting.
 - **build_checklist**: Builds the Checklist once per run from the Job Details, splitting compound requirements. Code pre-marks Fixed Fact items as Gaps where it can (years of experience, named technologies); the checklist model decides the rest.

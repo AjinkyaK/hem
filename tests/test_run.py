@@ -1,6 +1,7 @@
 """Tests for the run entry point: what a run writes and what it returns."""
 
 import shutil
+from collections.abc import Sequence
 from itertools import repeat
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -8,12 +9,18 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from fakes import ScriptedChatModel, scripted, structured_reply
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from hem.errors import InputError
 from hem.models import Role
 from hem.run import RunOutcome, RunSettings, RunStatus, StopReason, run_tailor
-from hem.types import Checklist, FitJudgment, JobDetails, TailorOutput
+from hem.types import (
+    Checklist,
+    FitJudgment,
+    GroundingOutput,
+    JobDetails,
+    TailorOutput,
+)
 
 EXAMPLE_WORKSPACE = Path(__file__).parent.parent / "examples" / "workspace"
 SAMPLE_FOLDER = Path("resumes") / "lumen-freight" / "staff-platform-engineer"
@@ -53,6 +60,37 @@ def job_details_reply(
         highPriorityKeywords=["Kubernetes"],
         atsKeywords=["Kubernetes", "Terraform", "Kafka"],
     )
+
+
+def claim(
+    text: str,
+    anchor: str,
+    label: str = "direct",
+    reason: str = "",
+    rating: str | None = None,
+) -> dict[str, str | None]:
+    """Script one Claim as the grounding judge labels it."""
+    return {
+        "section": "Experience",
+        "text": text,
+        "label": label,
+        "anchor": anchor,
+        "reason": reason,
+        "rating": rating,
+    }
+
+
+def grounding_reply(*claims: dict[str, str | None]) -> AIMessage:
+    """Script one grounding judge reply with the given Claims."""
+    return structured_reply(GroundingOutput, claims=list(claims))
+
+
+GROUNDED = grounding_reply(
+    claim(
+        "Mentored two engineers through their first on-call rotations",
+        "Mentored two engineers through their first on-call rotations.",
+    )
+)
 
 
 CHECKLIST = [
@@ -97,15 +135,18 @@ def fit_reply(checklist: list[dict[str, str]], fit: dict[str, str]):
 
 def fake_models(
     *drafts: str,
+    grounding: Sequence[AIMessage] = (),
     checklist: list[dict[str, str]] | None = None,
     fit: dict[str, str] | None = None,
     **job: str,
 ) -> dict[Role, ScriptedChatModel]:
-    """Script one Job Details reply and one tailor reply per Revision.
+    """Script one Job Details reply, and one tailor and judge reply per Revision.
 
-    The checklist model replies once with `checklist`, and the fit judge gives
-    the same `fit` results (item id to result) at every Review.
+    The grounding judge finds every draft grounded unless `grounding` says
+    otherwise. The checklist model replies once with `checklist`, and the fit
+    judge gives the same `fit` results (item id to result) at every Review.
     """
+    drafts = drafts or (PASSING_DRAFT,)
     items = checklist if checklist is not None else CHECKLIST
     return {
         "extract": scripted(job_details_reply(**job)),
@@ -113,9 +154,10 @@ def fake_models(
         "tailor": scripted(
             *(
                 structured_reply(TailorOutput, thinking="plan", resume=draft)
-                for draft in drafts or (PASSING_DRAFT,)
+                for draft in drafts
             )
         ),
+        "grounding_judge": scripted(*(grounding or [GROUNDED] * len(drafts))),
         "fit_judge": ScriptedChatModel(
             messages=repeat(fit_reply(items, fit if fit is not None else FIT))
         ),
@@ -187,6 +229,10 @@ async def test_run_copies_the_job_posting_and_writes_a_review_report(
         "| Service mesh (Istio or Linkerd) | must (Fixed Fact) | Gap |\n"
         "| Mentoring and technical direction | should | Met directly |\n"
         "| Go | should (Fixed Fact) | Met |\n"
+        "\n"
+        "## Reworded Claims\n"
+        "\n"
+        "None.\n"
         "\n"
         "## Remaining Critique\n"
         "\n"
@@ -982,3 +1028,180 @@ async def test_the_tailor_receives_the_checklist_with_its_gaps(workspace: Path):
     assert "Gap" in mesh
     [kubernetes] = [line for line in lines if line.endswith(" Kubernetes")]
     assert "Gap" not in kubernetes
+
+
+FABRICATED_ANCHOR = grounding_reply(
+    claim(
+        "Led a team of 4 engineers building a Kubernetes internal developer platform",
+        "Led a team of 6 engineers building a Kubernetes platform.",
+    )
+)
+UNSURE = grounding_reply(
+    claim(
+        "Scaled the pipeline to ~3M events/day across 14 consumer services",
+        "Pipeline handles around 3 million events a day",
+        label="invented",
+        reason="Unsure the Applicant did the scaling.",
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "mentions"),
+    [
+        pytest.param(
+            FABRICATED_ANCHOR,
+            ["Led a team of 6 engineers", "word for word"],
+            id="fabricated-anchor",
+        ),
+        pytest.param(
+            UNSURE, ["Scaled the pipeline", "Unsure"], id="judge-labelled-invented"
+        ),
+    ],
+)
+async def test_an_invented_claim_blocks_a_pass(
+    workspace: Path, reply: AIMessage, mentions: list[str]
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models=fake_models(grounding=[reply]),
+    )
+
+    assert outcome.status == RunStatus.NO_GROUNDED_DRAFT
+    review = read(outcome.output_dir, "review.md")
+    critique = [line for line in review.splitlines() if line.startswith("- **C")]
+    assert_one_blocking_item(critique, "Invented Claim", *mentions)
+
+
+async def test_a_draft_with_no_grounded_revision_writes_no_resume_and_exits_non_zero(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=1),
+        models=fake_models(
+            PASSING_DRAFT, PASSING_DRAFT, grounding=[FABRICATED_ANCHOR] * 2
+        ),
+    )
+
+    assert outcome == RunOutcome(
+        status=RunStatus.NO_GROUNDED_DRAFT,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=1,
+        revisions_used=1,
+        stop_reason=StopReason.CAP,
+    )
+    assert sorted(p.name for p in outcome.output_dir.iterdir()) == [
+        "job-posting.md",
+        "review.md",
+    ]
+    review = read(outcome.output_dir, "review.md")
+    assert "| **Verdict** | No grounded draft |" in review
+
+
+async def test_an_invented_claim_is_revised_until_the_draft_is_grounded(
+    workspace: Path,
+):
+    models = fake_models(
+        PASSING_DRAFT, PASSING_DRAFT, grounding=[FABRICATED_ANCHOR, GROUNDED]
+    )
+
+    outcome = await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    assert (outcome.status, outcome.revisions_used) == (RunStatus.PASSED, 1)
+    second_user = models["tailor"].received[1][-1]
+    assert "Invented Claim" in str(second_user.content)
+
+
+async def test_an_anchor_matches_the_portfolio_whatever_its_whitespace(
+    workspace: Path,
+):
+    reply = grounding_reply(
+        claim(
+            "Moved 40 services off hand-managed EC2 hosts",
+            "Moved 40 services\n  off hand-managed   EC2 hosts",
+        )
+    )
+
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models=fake_models(grounding=[reply]),
+    )
+
+    assert outcome.status == RunStatus.PASSED
+
+
+STRETCH = claim(
+    "Architected a Kafka event pipeline for shipment tracking",
+    "Replaced a nightly batch job with a Kafka-based event pipeline",
+    label="reworded",
+    reason="Replacing a batch job is not quite architecting the pipeline.",
+    rating="stretch",
+)
+SOUND = claim(
+    "Kubernetes internal developer platform",
+    "Kubernetes-based deployment platform",
+    label="reworded",
+    reason="A deployment platform for every service is an internal developer platform.",
+    rating="sound",
+)
+
+
+async def test_a_stretch_does_not_block_a_pass_and_is_listed_in_the_review(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(),
+        models=fake_models(grounding=[grounding_reply(STRETCH, SOUND)]),
+    )
+
+    assert (outcome.status, outcome.exit_code) == (RunStatus.PASSED, 0)
+    assert read(outcome.output_dir, "resume.md") == PASSING_DRAFT
+    review = read(outcome.output_dir, "review.md")
+    assert (
+        "## Reworded Claims\n"
+        "\n"
+        "| Claim | Anchor | Reason | Rating |\n"
+        "|---|---|---|---|\n"
+        "| Architected a Kafka event pipeline for shipment tracking "
+        "| Replaced a nightly batch job with a Kafka-based event pipeline "
+        "| Replacing a batch job is not quite architecting the pipeline. "
+        "| Stretch |\n"
+        "| Kubernetes internal developer platform "
+        "| Kubernetes-based deployment platform "
+        "| A deployment platform for every service is an internal developer "
+        "platform. | Sound |\n"
+    ) in review
+    critique = [line for line in review.splitlines() if line.startswith("- **C")]
+    [item] = critique
+    assert "minor" in item
+    assert "Stretch" in item
+
+
+async def test_the_grounding_judge_sees_only_the_portfolio_and_the_draft(
+    workspace: Path,
+):
+    models = fake_models()
+
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    portfolio = (workspace / "portfolio.md").read_text(encoding="utf-8")
+    brief = (workspace / "brief.md").read_text(encoding="utf-8")
+    [[system, user]] = models["grounding_judge"].received
+    assert isinstance(system, SystemMessage)
+    assert portfolio in system.content
+    assert isinstance(user, HumanMessage)
+    assert user.content == PASSING_DRAFT
+    for message in (system, user):
+        assert brief not in message.content
+        assert "Lumen Freight" not in message.content
+        assert "internal developer platform, event-driven systems" not in str(
+            message.content
+        )
