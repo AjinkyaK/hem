@@ -11,11 +11,9 @@ from hem.state import AgentState
 BASE_STATE: AgentState = {
     "messages": [],
     "job_posting": "",
-    "base_resume": "My resume content",
     "job_details": None,
     "resume_draft": None,
     "revision": 0,
-    "user_feedback": None,
 }
 
 

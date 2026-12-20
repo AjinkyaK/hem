@@ -1,83 +1,86 @@
-"""Command line interface for running the Resume Tailor."""
+"""Command line interface: a thin wrapper around the run entry point."""
 
 import argparse
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Protocol
 
-from langchain_core.runnables import RunnableConfig
-
-from hem.graph import graph
-from hem.state import AgentState
-
-
-async def run_tailor(job_input: str, resume_input: str):
-    """Run the resume tailor workflow asynchronously with human review."""
-    thread_config: RunnableConfig = {"configurable": {"thread_id": "cli_run"}}
-    initial_state: AgentState = {
-        "job_posting": job_input,
-        "base_resume": resume_input,
-    }
-
-    print("🚀 Starting Hem...")
-    async for event in graph.astream(initial_state, thread_config):
-        for node_name, _output in event.items():
-            print(f"✓ Node [{node_name}] finished.")
-
-    # Check for interrupts
-    state = await graph.aget_state(thread_config)
-    while state.next:
-        for task in state.tasks:
-            for interrupt in task.interrupts:
-                print(f"\n{interrupt.value}")
-                feedback = (await asyncio.to_thread(input, "\nYour response: ")).strip()
-                await graph.aupdate_state(
-                    thread_config,
-                    {"user_feedback": feedback},
-                    as_node="human_review",
-                )
-        async for event in graph.astream(None, thread_config):
-            for node_name, _output in event.items():
-                print(f"✓ Node [{node_name}] finished.")
-        state = await graph.aget_state(thread_config)
-
-    print("\n🎉 Resume tailoring completed successfully!")
+from hem.run import (
+    INPUT_ERROR_EXIT_CODE,
+    InputError,
+    RunOutcome,
+    RunSettings,
+    run_tailor,
+)
 
 
-def main():
-    """Main CLI entrypoint."""
-    parser = argparse.ArgumentParser(description="Hem CLI")
-    parser.add_argument(
-        "--job",
-        "-j",
-        required=True,
-        help="Job posting URL or path to text file containing job posting",
+class RunTailor(Protocol):
+    """The run entry point's shape, as the CLI calls it."""
+
+    def __call__(
+        self,
+        job: str,
+        workspace: Path,
+        settings: RunSettings,
+        *,
+        on_progress: Callable[[str], None] | None = None,
+    ) -> Awaitable[RunOutcome]:
+        """Run Hem once and return the outcome."""
+        ...
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the `hem` argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="hem", description="Tailor a Resume Draft to a Job Posting."
     )
-    parser.add_argument(
-        "--resume",
-        "-r",
-        required=True,
-        help="Path to markdown/text file containing base resume",
+    commands = parser.add_subparsers(dest="command", required=True)
+    tailor = commands.add_parser(
+        "tailor", help="Tailor a Resume Draft from your Portfolio to a Job Posting."
     )
+    tailor.add_argument(
+        "job", help="Job Posting URL, path to a text file, or the pasted posting"
+    )
+    tailor.add_argument(
+        "--workspace",
+        type=Path,
+        default=None,
+        help="Workspace directory holding portfolio.md (default: current directory)",
+    )
+    tailor.add_argument(
+        "--name", default=None, help="Suffix for the output folder name"
+    )
+    return parser
 
-    args = parser.parse_args()
 
-    # Read job input
-    job_path = Path(args.job)
-    if job_path.exists() and job_path.is_file():
-        job_content = job_path.read_text(encoding="utf-8")
-    else:
-        job_content = args.job
+def main(argv: Sequence[str] | None = None, run: RunTailor | None = None) -> int:
+    """Run `hem` and return its exit code.
 
-    # Read resume input
-    resume_path = Path(args.resume)
-    if not resume_path.exists() or not resume_path.is_file():
-        print(f"Error: Resume file '{args.resume}' does not exist.", file=sys.stderr)
-        sys.exit(1)
-    resume_content = resume_path.read_text(encoding="utf-8")
+    Args:
+        argv: Command line arguments; defaults to `sys.argv[1:]`.
+        run: The run entry point; defaults to `run_tailor`.
 
-    asyncio.run(run_tailor(job_content, resume_content))
+    Returns:
+        The process exit code.
+    """
+    args = build_parser().parse_args(argv)
+    run_fn: RunTailor = run if run is not None else run_tailor
+    workspace = args.workspace if args.workspace is not None else Path.cwd()
+
+    try:
+        outcome = asyncio.run(
+            run_fn(args.job, workspace, RunSettings(name=args.name), on_progress=print)
+        )
+    except InputError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return INPUT_ERROR_EXIT_CODE
+
+    print(f"\nStatus: {outcome.status.value}")
+    print(f"Output folder: {outcome.output_dir}")
+    return outcome.exit_code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

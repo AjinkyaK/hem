@@ -1,9 +1,11 @@
 {
   "python_version": "3.14",
   "graphs": {
-    "agent": "./src/hem/graph.py:graph"
+    "agent": {
+      "path": "./src/hem/graph.py:graph",
+      "description": "Autonomous single-pass run. Inputs: job_posting (text or URL), workspace (path), portfolio (portfolio.md text), run_name (optional folder suffix)."
+    }
   },
   "env": ".env",
   "dependencies": ["."]
 }
-

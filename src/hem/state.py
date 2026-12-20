@@ -9,13 +9,20 @@ from typing_extensions import TypedDict
 from hem.types import JobDetails
 
 
-class AgentState(TypedDict, total=False):
+class RunInput(TypedDict, total=False):
+    """What a run starts with: the graph's input, as Studio shows it."""
+
+    job_posting: str
+    workspace: str
+    portfolio: str
+    run_name: str | None
+
+
+class AgentState(RunInput, total=False):
     """The central state of the resume tailoring workflow."""
 
     messages: Annotated[list[BaseMessage], add_messages]
-    job_posting: str
-    base_resume: str
     job_details: JobDetails | None
     resume_draft: str | None
     revision: int
-    user_feedback: str | None
+    output_dir: str

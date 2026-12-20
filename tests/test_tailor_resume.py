@@ -53,11 +53,10 @@ async def test_tailor_resume_extracts_resume_draft(base_job_details):
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "Original resume content",
+        "portfolio": "Portfolio content",
         "job_details": JobDetails(**base_job_details),
         "resume_draft": None,
         "revision": 0,
-        "user_feedback": None,
     }
 
     result = await tailor_resume(state, model=mock_model)
@@ -69,16 +68,16 @@ async def test_tailor_resume_extracts_resume_draft(base_job_details):
 
 
 @pytest.mark.asyncio
-async def test_tailor_resume_throws_when_base_resume_empty(base_job_details):
+async def test_tailor_resume_throws_when_portfolio_empty(base_job_details):
     mock_model = AsyncMock()
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "   ",
+        "portfolio": "   ",
         "job_details": JobDetails(**base_job_details),
     }
 
-    with pytest.raises(ValueError, match="base_resume is empty"):
+    with pytest.raises(ValueError, match="portfolio is empty"):
         await tailor_resume(state, model=mock_model)
     assert mock_model.ainvoke.await_count == 0
 
@@ -89,7 +88,7 @@ async def test_tailor_resume_throws_when_job_details_null():
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "Original resume",
+        "portfolio": "Portfolio content",
         "job_details": None,
     }
 

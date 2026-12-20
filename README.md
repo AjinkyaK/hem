@@ -1,15 +1,25 @@
 # Hem
 
-A LangGraph-based workflow that tailors an Applicant's Base Resume to a Job Posting, iterating on markdown Resume Drafts through Human Review. Domain terms are defined in [`GLOSSARY.md`](GLOSSARY.md).
+A LangGraph-based workflow that tailors a Resume Draft from an Applicant's Portfolio to a Job Posting, with no input needed once it starts. Domain terms are defined in [`GLOSSARY.md`](GLOSSARY.md).
+
+## Usage
+
+```bash
+hem tailor <job> [--workspace PATH] [--name NAME]
+```
+
+`<job>` is a Job Posting URL, a path to a text file, or the pasted posting. The Workspace (default: the current directory) holds your `portfolio.md`; copy [`examples/workspace/`](examples/workspace/) as a starter. Hem writes `resume.md`, `job-posting.md` and `review.md` into `resumes/<company>/<title>/` in the Workspace, replacing that folder on a rerun. `--name` adds a suffix to the folder name, so two postings with the same company and title don't overwrite each other.
+
+Exit codes: `0` when a Resume Draft was written, `2` for input or usage errors.
 
 ## Architecture
 
+- **run entry point** (`run.py`): reads the job input and the Workspace, runs the graph in one streaming call, and returns the run outcome (status, output folder, exit code). The CLI (`cli.py`) is a thin argparse wrapper around it.
+- **graph factory** (`graph.py`): `build_graph(models)` builds the graph from a role -> chat model mapping (roles `extract` and `tailor`, defaults in `models.py`). The module-level `graph` that `langgraph.json` and LangGraph Studio load uses the default models. There is no checkpointer.
 - **parse_job_posting**: Detects whether the input is a URL or raw text; fetches and extracts clean article text using `httpx` and `trafilatura`.
-- **extract_job_details**: Uses Claude Haiku structured output (`pydantic` v2 `JobDetails`) to extract Job Details from the Job Posting.
-- **tailor_resume**: Tailoring: turns the Base Resume and Job Details into the Resume Draft at Revision 1.
-- **human_review**: Writes the Resume Draft to disk as `<company>_<title>_rev<N>.md` (`~/TailoredResumes/` or `$TAILORED_RESUME_DIR`) and interrupts execution for Human Review.
-- **revise_resume**: Applies the Applicant's Revision Feedback to produce the next Revision.
-- **after_review**: Conditional router (`"approve"` -> finish, Revision Feedback -> `revise_resume`).
+- **extract_job_details**: Uses Claude structured output (`pydantic` v2 `JobDetails`) to extract Job Details from the Job Posting.
+- **tailor_resume**: Tailoring: turns the Portfolio and Job Details into the Resume Draft.
+- **write_out**: The only node that writes to disk: writes the output folder in the Workspace.
 
 ## Development
 
