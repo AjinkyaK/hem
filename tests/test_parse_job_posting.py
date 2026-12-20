@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from hem.errors import InputError
 from hem.nodes.parse_job_posting import is_url, parse_job_posting
 from hem.state import AgentState
 
@@ -92,7 +93,7 @@ async def test_throws_when_fetch_response_not_ok():
             "job_posting": "https://jobs.example.com/missing",
         }
         with pytest.raises(
-            RuntimeError, match="Failed to fetch job posting: 404 Not Found"
+            InputError, match=r"Failed to fetch job posting from .*: 404 Not Found"
         ):
             await parse_job_posting(state)
 
@@ -105,7 +106,7 @@ async def test_throws_when_fetch_network_call_rejects():
             **BASE_STATE,
             "job_posting": "https://jobs.example.com/network-error",
         }
-        with pytest.raises(httpx.ConnectError, match="Network connection refused"):
+        with pytest.raises(InputError, match="Network connection refused"):
             await parse_job_posting(state)
 
 
@@ -136,8 +137,8 @@ async def test_terminates_early_when_extraction_returns_none():
                 "job_posting": "https://jobs.example.com/unreadable",
             }
             with pytest.raises(
-                RuntimeError,
-                match="Failed to extract readable job posting content from URL",
+                InputError,
+                match="Failed to extract readable job posting content",
             ):
                 await parse_job_posting(state)
 
@@ -155,8 +156,8 @@ async def test_terminates_early_when_extraction_returns_empty_string():
                 "job_posting": "https://jobs.example.com/empty-article",
             }
             with pytest.raises(
-                RuntimeError,
-                match="Failed to extract readable job posting content from URL",
+                InputError,
+                match="Failed to extract readable job posting content",
             ):
                 await parse_job_posting(state)
 

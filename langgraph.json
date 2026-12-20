@@ -3,7 +3,7 @@
   "graphs": {
     "agent": {
       "path": "./src/hem/graph.py:graph",
-      "description": "Autonomous single-pass run. Inputs: job_posting (text or URL), workspace (path), portfolio (portfolio.md text), run_name (optional folder suffix)."
+      "description": "Autonomous single-pass run. Inputs: job_posting (text or URL), workspace (path), portfolio (portfolio.md text), portfolio_facts (its parsed front matter), brief (brief.md text), brief_settings (its parsed front matter), run_name (optional folder suffix)."
     }
   },
   "env": ".env",

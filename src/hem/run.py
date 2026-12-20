@@ -11,14 +11,11 @@ from langchain_core.runnables import RunnableConfig
 from hem.graph import build_graph
 from hem.models import Role
 from hem.state import AgentState, RunInput
+from hem.workspace import load_workspace
 
 INPUT_ERROR_EXIT_CODE = 2
 # A backstop only: the graph has no loop yet, so it ends well inside this.
 _RECURSION_LIMIT = 10
-
-
-class InputError(Exception):
-    """A problem with the run's inputs, found before any model call."""
 
 
 class RunStatus(StrEnum):
@@ -54,14 +51,6 @@ def read_job_input(job: str) -> str:
     return path.read_text(encoding="utf-8") if is_file else job
 
 
-def read_portfolio(workspace: Path) -> str:
-    """Read the Portfolio from the Workspace, failing before any model call."""
-    portfolio_path = workspace / "portfolio.md"
-    if not portfolio_path.is_file():
-        raise InputError(f"No Portfolio found: {portfolio_path} does not exist.")
-    return portfolio_path.read_text(encoding="utf-8")
-
-
 def progress_line(node: str, update: AgentState | None) -> str:
     """Describe one finished node, naming the Revision for a tailoring round."""
     revision = update.get("revision") if update else None
@@ -93,10 +82,14 @@ async def run_tailor(
     Raises:
         InputError: An input problem found before any model call.
     """
+    loaded = load_workspace(workspace)
     initial_state: RunInput = {
         "job_posting": read_job_input(job),
         "workspace": str(workspace),
-        "portfolio": read_portfolio(workspace),
+        "portfolio": loaded.portfolio,
+        "portfolio_facts": loaded.portfolio_facts,
+        "brief": loaded.brief,
+        "brief_settings": loaded.brief_settings,
         "run_name": settings.name,
     }
     config: RunnableConfig = {"recursion_limit": _RECURSION_LIMIT}

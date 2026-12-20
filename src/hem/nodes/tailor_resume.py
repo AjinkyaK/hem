@@ -21,15 +21,36 @@ def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
     return chat.with_structured_output(TailorOutput)
 
 
+def system_prompt(portfolio: str, brief: str) -> str:
+    """Append the Portfolio and Brief, word for word, to the tailoring prompt.
+
+    They are added as-is rather than templated in, so the whole system prompt
+    stays identical across Revisions and can be prompt-cached.
+    """
+    return (
+        f"{TAILOR_RESUME_SYSTEM_PROMPT}\n\n"
+        f"{_block('portfolio', portfolio)}\n\n"
+        f"{_block('brief', brief)}"
+    )
+
+
+def _block(label: str, text: str) -> str:
+    closing = "" if text.endswith("\n") else "\n"
+    return f"<{label}>\n{text}{closing}</{label}>"
+
+
 async def tailor_resume(
     state: AgentState,
     _config: RunnableConfig | None = None,
     model: Runnable | None = None,
 ) -> AgentState:
-    """Generate the Resume Draft from the Portfolio and Job Details."""
+    """Generate the Resume Draft from the Portfolio, Brief and Job Details."""
     portfolio = state.get("portfolio", "")
     if not portfolio or not portfolio.strip():
         raise ValueError("tailor_resume: portfolio is empty")
+    brief = state.get("brief", "")
+    if not brief or not brief.strip():
+        raise ValueError("tailor_resume: brief is empty")
     job_details = state.get("job_details")
     if not job_details:
         raise ValueError("tailor_resume: job_details is null")
@@ -44,10 +65,8 @@ async def tailor_resume(
     structured_model = model if model is not None else get_structured_model()
     result = await structured_model.ainvoke(
         [
-            SystemMessage(content=TAILOR_RESUME_SYSTEM_PROMPT),
-            HumanMessage(
-                content=f"Portfolio:\n{portfolio}\n\nJob Details:\n{details_str}"
-            ),
+            SystemMessage(content=system_prompt(portfolio, brief)),
+            HumanMessage(content=f"Job Details:\n{details_str}"),
         ]
     )
 

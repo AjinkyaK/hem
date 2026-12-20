@@ -1,8 +1,16 @@
 """Domain schemas and type definitions."""
 
-from typing import Literal
+import re
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    model_validator,
+)
 
 ExperienceLevel = Literal[
     "entry",
@@ -41,3 +49,112 @@ class TailorOutput(BaseModel):
 
     thinking: str
     resume: str
+
+
+_YEAR_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+
+
+def _year_month(value: str) -> str:
+    if not _YEAR_MONTH.fullmatch(value):
+        raise ValueError("expected a YYYY-MM date")
+    return value
+
+
+def _year_month_or_present(value: str) -> str:
+    if value != "present" and not _YEAR_MONTH.fullmatch(value):
+        raise ValueError("expected a YYYY-MM date or 'present'")
+    return value
+
+
+YearMonth = Annotated[str, AfterValidator(_year_month)]
+"""A `YYYY-MM` date, as the Portfolio writes it."""
+
+YearMonthOrPresent = Annotated[str, AfterValidator(_year_month_or_present)]
+"""A `YYYY-MM` end date, or `present` for a role held now."""
+
+
+class _WorkspaceModel(BaseModel):
+    """Workspace front matter: unknown keys are errors, so typos get named."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Link(_WorkspaceModel):
+    """A labelled link in the Applicant's contact details."""
+
+    label: str
+    url: str
+
+
+class Contact(_WorkspaceModel):
+    """The Applicant's contact details."""
+
+    email: str
+    phone: str
+    location: str
+    links: list[Link] = Field(default_factory=list)
+
+
+class EmployerRole(_WorkspaceModel):
+    """One title held at an employer, with its dates."""
+
+    title: str
+    start: YearMonth
+    end: YearMonthOrPresent
+
+    @model_validator(mode="after")
+    def _starts_by_its_end(self) -> Self:
+        # `YYYY-MM` strings sort in date order.
+        if self.end != "present" and self.start > self.end:
+            raise ValueError(f"start {self.start} is after end {self.end}")
+        return self
+
+
+class Employer(_WorkspaceModel):
+    """An employer and the roles held there, newest first."""
+
+    name: str
+    location: str
+    roles: list[EmployerRole] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _roles_newest_first(self) -> Self:
+        starts = [role.start for role in self.roles]
+        if starts != sorted(starts, reverse=True):
+            raise ValueError(
+                f"roles must be listed newest first (starts: {', '.join(starts)})"
+            )
+        return self
+
+
+class Education(_WorkspaceModel):
+    """A degree and when it was completed."""
+
+    degree: str
+    institution: str
+    end: YearMonth
+
+
+class PortfolioFacts(_WorkspaceModel):
+    """The Portfolio's front matter: the Applicant's Fixed Facts."""
+
+    name: str
+    contact: Contact
+    years_experience: int
+    employers: list[Employer]
+    education: list[Education]
+    skills: dict[str, list[str]]
+
+
+class PageBudget(_WorkspaceModel):
+    """The most lines and words a Resume Draft may use."""
+
+    lines: PositiveInt
+    words: PositiveInt
+
+
+class BriefSettings(_WorkspaceModel):
+    """The Brief's front matter: required sections, in order, and the page budget."""
+
+    sections: list[str] = Field(min_length=1)
+    page_budget: PageBudget

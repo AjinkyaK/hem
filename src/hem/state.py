@@ -6,7 +6,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
-from hem.types import JobDetails
+from hem.types import BriefSettings, JobDetails, PortfolioFacts
 
 
 class RunInput(TypedDict, total=False):
@@ -15,6 +15,9 @@ class RunInput(TypedDict, total=False):
     job_posting: str
     workspace: str
     portfolio: str
+    portfolio_facts: PortfolioFacts
+    brief: str
+    brief_settings: BriefSettings
     run_name: str | None
 
 
