@@ -12,7 +12,7 @@ from hem.graph import build_graph
 from hem.models import Role
 from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD, is_poor_fit
 from hem.review.grounding import is_grounded
-from hem.review.verdict import DEFAULT_REVISIONS, StopReason, stop_reason
+from hem.review.verdict import DEFAULT_REVISIONS, StopReason, best_draft, stop_reason
 from hem.state import AgentState, RunInput
 from hem.types import Verdict
 from hem.workspace import load_workspace
@@ -93,7 +93,7 @@ def progress_line(node: str, update: AgentState | None) -> str:
 
 
 def run_status(verdict: Verdict, grounded: bool) -> RunStatus:
-    """Return how far the final Resume Draft can be trusted."""
+    """Return how far the best Resume Draft can be trusted."""
     if not grounded:
         return RunStatus.NO_GROUNDED_DRAFT
     return RunStatus.PASSED if verdict.passed else RunStatus.GROUNDED_NOT_PASSED
@@ -102,10 +102,12 @@ def run_status(verdict: Verdict, grounded: bool) -> RunStatus:
 def run_outcome(state: AgentState) -> RunOutcome:
     """Read the run outcome from the graph's final state."""
     verdict = state.get("verdict")
+    reviewed = state.get("reviewed_drafts", [])
     reason = stop_reason(state)
-    if verdict is None or reason is None:
+    if verdict is None or not reviewed or reason is None:
         raise ValueError("run ended before its Resume Draft got a Verdict")
-    status = run_status(verdict, is_grounded(state.get("claims", [])))
+    best = best_draft(reviewed)
+    status = run_status(best.verdict, is_grounded(best.claims))
     return RunOutcome(
         status=status,
         output_dir=Path(state.get("output_dir", "")),
@@ -113,7 +115,7 @@ def run_outcome(state: AgentState) -> RunOutcome:
         revisions_used=verdict.revision - 1,
         stop_reason=reason,
         poor_fit=is_poor_fit(
-            verdict,
+            best.verdict,
             state.get("poor_fit_threshold", DEFAULT_POOR_FIT_THRESHOLD),
         ),
     )

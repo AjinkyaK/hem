@@ -302,3 +302,13 @@ class GroundingOutput(BaseModel):
     """Structured output of the grounding judge: every Claim in the draft."""
 
     claims: list[Claim]
+
+
+class ReviewedDraft(BaseModel):
+    """One Revision's Resume Draft and what its Review found, kept to pick the best."""
+
+    model_config = ConfigDict(frozen=True)
+
+    resume_draft: str
+    verdict: Verdict
+    claims: list[Claim]

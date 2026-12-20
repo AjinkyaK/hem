@@ -8,7 +8,7 @@ from hem.review.fit import judge_fit
 from hem.review.grounding import grounding_critique, judge_grounding
 from hem.review.verdict import merge_verdict
 from hem.state import AgentState
-from hem.types import CritiqueItem
+from hem.types import CritiqueItem, ReviewedDraft
 
 
 async def review_resume(
@@ -18,6 +18,9 @@ async def review_resume(
     fit_model: Runnable | None = None,
 ) -> AgentState:
     """Review the latest Resume Draft and record its Verdict.
+
+    Each Revision's draft is kept with its Review, so the best draft can be
+    written out even when a later Revision is worse.
 
     Every stage runs every round, so the tailor always gets a complete Critique.
     """
@@ -54,8 +57,11 @@ async def review_resume(
         *grounding_critique(claims),
         *fit.critique,
     ]
-    verdict = merge_verdict(revision, critique)
+    verdict = merge_verdict(revision, critique).model_copy(
+        update={"checklist": fit.results}
+    )
+    reviewed = ReviewedDraft(resume_draft=resume_draft, verdict=verdict, claims=claims)
     return {
-        "verdict": verdict.model_copy(update={"checklist": fit.results}),
-        "claims": claims,
+        "verdict": verdict,
+        "reviewed_drafts": [*state.get("reviewed_drafts", []), reviewed],
     }

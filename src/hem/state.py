@@ -9,9 +9,9 @@ from typing_extensions import TypedDict
 from hem.types import (
     BriefSettings,
     Checklist,
-    Claim,
     JobDetails,
     PortfolioFacts,
+    ReviewedDraft,
     Verdict,
 )
 
@@ -39,5 +39,5 @@ class AgentState(RunInput, total=False):
     resume_draft: str | None
     revision: int
     verdict: Verdict | None
-    claims: list[Claim]
+    reviewed_drafts: list[ReviewedDraft]
     output_dir: str

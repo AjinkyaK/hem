@@ -137,17 +137,25 @@ def fake_models(
     *drafts: str,
     grounding: Sequence[AIMessage] = (),
     checklist: list[dict[str, str]] | None = None,
-    fit: dict[str, str] | None = None,
+    fit: dict[str, str] | Sequence[dict[str, str]] | None = None,
     **job: str,
 ) -> dict[Role, ScriptedChatModel]:
     """Script one Job Details reply, and one tailor and judge reply per Revision.
 
     The grounding judge finds every draft grounded unless `grounding` says
-    otherwise. The checklist model replies once with `checklist`, and the fit
-    judge gives the same `fit` results (item id to result) at every Review.
+    otherwise. The checklist model replies once with `checklist`. The fit judge
+    gives the same `fit` results (item id to result) at every Review, or, when
+    `fit` is a sequence, the next results in it at each Review.
     """
     drafts = drafts or (PASSING_DRAFT,)
     items = checklist if checklist is not None else CHECKLIST
+    fit_judge = (
+        scripted(*(fit_reply(items, results) for results in fit))
+        if isinstance(fit, Sequence)
+        else ScriptedChatModel(
+            messages=repeat(fit_reply(items, fit if fit is not None else FIT))
+        )
+    )
     return {
         "extract": scripted(job_details_reply(**job)),
         "checklist": scripted(structured_reply(Checklist, items=items)),
@@ -158,9 +166,7 @@ def fake_models(
             )
         ),
         "grounding_judge": scripted(*(grounding or [GROUNDED] * len(drafts))),
-        "fit_judge": ScriptedChatModel(
-            messages=repeat(fit_reply(items, fit if fit is not None else FIT))
-        ),
+        "fit_judge": fit_judge,
     }
 
 
@@ -212,6 +218,7 @@ async def test_run_copies_the_job_posting_and_writes_a_review_report(
         "|---|---|\n"
         "| **Verdict** | Passed |\n"
         "| **Revisions used** | 0 of 3 further Revisions (stopped: passed) |\n"
+        "| **Best draft** | Revision 1 |\n"
         '| **Fit** | Good fit (Gaps: 1 of 4 "must" items) |\n'
         "| **Key themes** | internal developer platform, event-driven systems |\n"
         "\n"
@@ -731,14 +738,32 @@ async def test_the_tailor_revises_with_the_previous_draft_and_its_critique(
     assert second_call[0] == first_call[0]
 
 
-async def test_reaching_the_revision_cap_writes_the_draft_with_a_not_passed_banner(
+def unknown_technology_draft(technology: str) -> str:
+    """Return the passing draft with one technology the Portfolio never names."""
+    return draft_with("Kafka, gRPC", f"Kafka, {technology}, gRPC")
+
+
+SPARK_DRAFT = unknown_technology_draft("Spark")
+FLINK_DRAFT = unknown_technology_draft("Flink")
+DRUID_DRAFT = unknown_technology_draft("Druid")
+UNMET_TERRAFORM = {"R3": "not_met", "R4": "not_met"}
+"""Fit results where the draft misses the infrastructure-as-code "must" item too."""
+
+
+async def test_reaching_the_revision_cap_writes_the_best_draft_not_the_last(
     workspace: Path,
 ):
     outcome = await run_tailor(
         JOB_POSTING,
         workspace,
         RunSettings(),
-        models=fake_models(*[AIRFLOW_DRAFT] * 4),
+        models=fake_models(
+            AIRFLOW_DRAFT,
+            SPARK_DRAFT,
+            FLINK_DRAFT,
+            DRUID_DRAFT,
+            fit=[UNMET_TERRAFORM, FIT, UNMET_TERRAFORM, UNMET_TERRAFORM],
+        ),
     )
 
     assert outcome == RunOutcome(
@@ -750,15 +775,70 @@ async def test_reaching_the_revision_cap_writes_the_draft_with_a_not_passed_bann
     )
     resume = read(outcome.output_dir, "resume.md")
     assert resume.splitlines()[0].startswith("> **Not passed.**")
-    assert resume.endswith(AIRFLOW_DRAFT)
+    assert resume.endswith(SPARK_DRAFT)
     review = read(outcome.output_dir, "review.md")
     assert "| **Verdict** | Not passed |" in review
     assert "| **Revisions used** | 3 of 3 further Revisions (stopped: cap) |" in review
-    assert (
+    assert "| **Best draft** | Revision 2 |" in review
+    assert critique_lines(review) == [
         '- **C1 (blocking, Skills \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} "'
-        in review
+        '**Backend:** Kafka, Spark, gRPC, FastAPI, PostgreSQL, Redis").** '
+        "Fixed Facts: named technology: Spark appears nowhere in the Portfolio. "
+        "Fix: Remove Spark, or name the Portfolio technology it stands for.",
+    ]
+    terraform_row = (
+        "| Infrastructure as code (Terraform or similar) | must | Met directly |"
     )
-    assert "Fix: Remove Airflow" in review
+    assert terraform_row in review
+
+
+def invented(reason: str) -> AIMessage:
+    """Script one Invented Claim, with the judge's reason worded as given."""
+    return grounding_reply(
+        claim("Cut cloud spend by 40%", "", label="invented", reason=reason)
+    )
+
+
+async def test_two_reviews_with_the_same_blocking_items_stop_the_run_as_a_stall(
+    workspace: Path,
+):
+    # The judge words the same fault differently each Review: a stall compares
+    # the failed check and its location, not the wording.
+    models = fake_models(
+        PASSING_DRAFT,
+        PASSING_DRAFT,
+        grounding=[
+            invented("No Anchor mentions cloud spend."),
+            invented("The Portfolio never states a 40% saving."),
+        ],
+    )
+
+    outcome = await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    assert outcome == RunOutcome(
+        status=RunStatus.NO_GROUNDED_DRAFT,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=1,
+        revisions_used=1,
+        stop_reason=StopReason.STALL,
+    )
+    assert len(models["tailor"].received) == 2
+    review = read(outcome.output_dir, "review.md")
+    assert "| **Revisions used** | 1 of 3 further Revisions (stopped: stall) |" in (
+        review
+    )
+    assert "| **Best draft** | None (no Revision was grounded) |" in review
+
+
+async def test_a_new_blocking_item_is_progress_and_does_not_stall(workspace: Path):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(),
+        models=fake_models(AIRFLOW_DRAFT, SPARK_DRAFT, PASSING_DRAFT),
+    )
+
+    assert (outcome.revisions_used, outcome.stop_reason) == (2, StopReason.PASSED)
 
 
 async def test_revisions_setting_caps_the_further_revisions(workspace: Path):
@@ -792,7 +872,9 @@ async def test_a_large_revision_cap_is_not_cut_short_by_the_step_limit(
         JOB_POSTING,
         workspace,
         RunSettings(revisions=12),
-        models=fake_models(*[AIRFLOW_DRAFT] * 13),
+        models=fake_models(
+            *(unknown_technology_draft(f"Tool{number}") for number in range(13))
+        ),
     )
 
     assert (outcome.revisions_used, outcome.stop_reason) == (12, StopReason.CAP)
@@ -1205,3 +1287,39 @@ async def test_the_grounding_judge_sees_only_the_portfolio_and_the_draft(
         assert "internal developer platform, event-driven systems" not in str(
             message.content
         )
+
+
+async def test_an_earlier_grounded_revision_is_written_when_the_last_is_not(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=1),
+        models=fake_models(
+            AIRFLOW_DRAFT,
+            PASSING_DRAFT,
+            grounding=[grounding_reply(SOUND), FABRICATED_ANCHOR],
+            fit=[FIT, {}],
+        ),
+    )
+
+    assert outcome == RunOutcome(
+        status=RunStatus.GROUNDED_NOT_PASSED,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=0,
+        revisions_used=1,
+        stop_reason=StopReason.CAP,
+    )
+    resume = read(outcome.output_dir, "resume.md")
+    assert resume.splitlines()[0].startswith("> **Not passed.**")
+    assert resume.endswith(AIRFLOW_DRAFT)
+    review = read(outcome.output_dir, "review.md")
+    assert "| **Verdict** | Not passed |" in review
+    assert "| **Best draft** | Revision 1 |" in review
+    assert '| **Fit** | Good fit (Gaps: 1 of 4 "must" items) |' in review
+    assert "- **must: Service mesh (Istio or Linkerd).** No Anchor" in review
+    assert "| Service mesh (Istio or Linkerd) | must (Fixed Fact) | Gap |" in review
+    assert "| Kubernetes internal developer platform |" in review
+    [item] = critique_lines(review)
+    assert "Airflow appears nowhere in the Portfolio" in item
