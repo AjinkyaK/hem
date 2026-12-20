@@ -1,16 +1,19 @@
 """Shared chat-model factory and the model id for each LLM role."""
 
 import os
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langchain_anthropic import ChatAnthropic
 from pydantic import SecretStr
 
 _HAIKU = "claude-haiku-4-5-20251001"
 
-EXTRACT_JOB_DETAILS_MODEL = _HAIKU
-TAILOR_RESUME_MODEL = _HAIKU
-REVISE_RESUME_MODEL = _HAIKU
+Role = Literal["extract", "tailor"]
+
+EXTRACT_MODEL = _HAIKU
+TAILOR_MODEL = _HAIKU
+
+MODEL_IDS: dict[Role, str] = {"extract": EXTRACT_MODEL, "tailor": TAILOR_MODEL}
 
 
 class _ApiKeyKwargs(TypedDict, total=False):

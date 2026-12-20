@@ -1,9 +1,10 @@
 """Node for extracting structured Job Details from a Job Posting."""
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable, RunnableConfig
 
-from hem.models import EXTRACT_JOB_DETAILS_MODEL, build_chat_model
+from hem.models import EXTRACT_MODEL, build_chat_model
 from hem.prompts.extract_job_details import (
     EXTRACT_JOB_DETAILS_SYSTEM_PROMPT,
 )
@@ -11,11 +12,10 @@ from hem.state import AgentState
 from hem.types import JobDetails
 
 
-def get_structured_model():
-    """Build structured ChatAnthropic model for JobDetails extraction."""
-    return build_chat_model(EXTRACT_JOB_DETAILS_MODEL).with_structured_output(
-        JobDetails
-    )
+def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
+    """Bind the JobDetails schema to the extract role's chat model."""
+    chat = chat_model if chat_model is not None else build_chat_model(EXTRACT_MODEL)
+    return chat.with_structured_output(JobDetails)
 
 
 async def extract_job_details(
