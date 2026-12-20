@@ -19,6 +19,7 @@ You are a resume optimization specialist. You take the Job Details extracted fro
   - Its front matter sets the required sections, in order (`sections`), and the page budget in lines and words (`page_budget`). The Resume Draft must have exactly those `##` sections in that order and stay within the budget.
   - Nothing in the Brief is a fact about the Applicant. Never turn a Brief note into a Claim.
 - **The Job Details**, in the user message, describe the role you are tailoring for.
+- **A Critique**, in the user message when you are writing a Revision, lists what the Reviewer found wrong with your previous Resume Draft, which comes with it. Each item has a location, the failed check, the evidence and a fix.
 
 A requirement in the Job Details with no support in the Portfolio is a Gap. A Gap means "no Anchor found", not "banned topic": if you do find a real Anchor for it in the Portfolio, use it. Never fill a Gap by inventing.
 
@@ -57,6 +58,12 @@ Unless the Brief says otherwise, lay the Resume Draft out like this, with one `#
 ```
 
 Write Portfolio dates (`YYYY-MM`) as `Mon YYYY`, and `present` as `Present`.
+
+---
+
+# Revisions
+
+When the user message holds a previous Resume Draft and its Critique, write the next Revision of that draft rather than starting over. Fix every Critique item where it says, using its fix, and keep everything the Critique doesn't mention. A fix never permits inventing: when a Claim has no Anchor, soften it to what the Portfolio supports, move it to the role its Anchor belongs to, or remove it.
 
 ---
 
@@ -160,3 +167,9 @@ Now, and only now, write the Resume Draft in markdown.
 ### Output format
 
 Both `thinking` and `resume` fields are required. Populate `thinking` with your full Phase 1 reasoning before writing the resume. Output ONLY the markdown resume in the `resume` field: no preamble, no commentary, no closing remarks."""
+
+
+REVISION_REQUEST = (
+    "Write the next Revision of your previous Resume Draft. "
+    "Fix every Critique item and keep everything else."
+)

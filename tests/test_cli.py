@@ -7,7 +7,17 @@ import pytest
 
 from hem.cli import main
 from hem.errors import InputError
-from hem.run import RunOutcome, RunSettings, RunStatus
+from hem.run import RunOutcome, RunSettings, RunStatus, StopReason
+
+
+def outcome_of(status: RunStatus, exit_code: int = 0) -> RunOutcome:
+    return RunOutcome(
+        status=status,
+        output_dir=Path("out"),
+        exit_code=exit_code,
+        revisions_used=1,
+        stop_reason=StopReason.PASSED,
+    )
 
 
 class FakeRun:
@@ -16,9 +26,7 @@ class FakeRun:
     def __init__(
         self, outcome: RunOutcome | None = None, error: Exception | None = None
     ):
-        self.outcome = outcome or RunOutcome(
-            status=RunStatus.UNREVIEWED, output_dir=Path("out"), exit_code=0
-        )
+        self.outcome = outcome or outcome_of(RunStatus.PASSED)
         self.error = error
         self.calls: list[tuple[str, Path, RunSettings]] = []
 
@@ -54,11 +62,42 @@ def test_workspace_defaults_to_the_current_directory(tmp_path, monkeypatch):
 
 
 def test_exit_code_comes_from_the_run_outcome():
-    outcome = RunOutcome(
-        status=RunStatus.UNREVIEWED, output_dir=Path("out"), exit_code=1
-    )
+    outcome = outcome_of(RunStatus.GROUNDED_NOT_PASSED, exit_code=1)
 
     assert main(["tailor", "posting text"], run=FakeRun(outcome=outcome)) == 1
+
+
+def test_revisions_flag_sets_the_further_revisions_allowed():
+    run = FakeRun()
+
+    main(["tailor", "posting text", "--workspace", "/ws", "--revisions", "5"], run=run)
+
+    assert run.calls == [("posting text", Path("/ws"), RunSettings(revisions=5))]
+
+
+def test_revisions_default_to_three():
+    run = FakeRun()
+
+    main(["tailor", "posting text", "--workspace", "/ws"], run=run)
+
+    assert run.calls[0][2].revisions == 3
+
+
+@pytest.mark.parametrize("value", ["-1", "two"])
+def test_revisions_must_be_a_whole_number_of_zero_or_more(value: str):
+    with pytest.raises(SystemExit) as exited:
+        main(["tailor", "posting text", "--revisions", value], run=FakeRun())
+    assert exited.value.code == 2
+
+
+def test_summary_states_the_verdict_revisions_used_stop_reason_and_folder(capsys):
+    main(["tailor", "posting text"], run=FakeRun())
+
+    out = capsys.readouterr().out
+    assert "Verdict: Passed" in out
+    assert "Revisions used: 1 of 3 further Revisions" in out
+    assert "Stop reason: passed" in out
+    assert "Output folder: out" in out
 
 
 def test_input_error_exits_with_its_own_code_and_says_why(capsys):

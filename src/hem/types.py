@@ -158,3 +158,37 @@ class BriefSettings(_WorkspaceModel):
 
     sections: list[str] = Field(min_length=1)
     page_budget: PageBudget
+
+
+Severity = Literal["blocking", "minor"]
+"""How much a Critique item matters: only blocking items decide the Verdict."""
+
+
+class CritiqueItem(BaseModel):
+    """One located change the Reviewer asks of a Resume Draft."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(
+        default="",
+        description="Numbered C1, C2, ... when the Verdict is merged.",
+    )
+    severity: Severity
+    location: str
+    check: str
+    evidence: str
+    fix: str
+
+
+class Verdict(BaseModel):
+    """The outcome of one Review: a pass, or a Critique."""
+
+    model_config = ConfigDict(frozen=True)
+
+    revision: int
+    critique: list[CritiqueItem]
+
+    @property
+    def passed(self) -> bool:
+        """Whether the Resume Draft passed: no blocking Critique item."""
+        return not any(item.severity == "blocking" for item in self.critique)
