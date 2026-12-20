@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from hem.cli import main
-from hem.run import InputError, RunOutcome, RunSettings, RunStatus
+from hem.errors import InputError
+from hem.run import RunOutcome, RunSettings, RunStatus
 
 
 class FakeRun:

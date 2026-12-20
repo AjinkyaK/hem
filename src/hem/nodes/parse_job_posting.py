@@ -4,6 +4,7 @@ import httpx
 import trafilatura
 from langchain_core.runnables import RunnableConfig
 
+from hem.errors import InputError
 from hem.state import AgentState
 
 
@@ -14,18 +15,28 @@ def is_url(input_str: str) -> bool:
 
 
 async def fetch_and_strip_html(url: str) -> str:
-    """Fetch HTML content from a URL and extract readable text."""
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url, follow_redirects=True)
-        if response.status_code >= 400:
-            raise RuntimeError(
-                f"Failed to fetch job posting: {response.status_code} {response.reason_phrase}"
-            )
-        html = response.text
+    """Fetch HTML content from a URL and extract readable text.
 
-    content = trafilatura.extract(html, include_comments=False)
+    Raises:
+        InputError: The URL can't be reached or holds no readable text.
+    """
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, follow_redirects=True)
+    except httpx.HTTPError as error:
+        raise InputError(f"Failed to fetch job posting from {url}: {error}") from error
+    if response.status_code >= 400:
+        raise InputError(
+            f"Failed to fetch job posting from {url}: "
+            f"{response.status_code} {response.reason_phrase}"
+        )
+
+    content = trafilatura.extract(response.text, include_comments=False)
     if not content or not content.strip():
-        raise RuntimeError("Failed to extract readable job posting content from URL")
+        raise InputError(
+            f"Failed to extract readable job posting content from {url}. "
+            "Paste the posting text instead."
+        )
     return content.strip()
 
 

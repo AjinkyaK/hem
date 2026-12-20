@@ -7,9 +7,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
+from hem.errors import InputError
 from hem.run import (
     INPUT_ERROR_EXIT_CODE,
-    InputError,
     RunOutcome,
     RunSettings,
     run_tailor,
@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--workspace",
         type=Path,
         default=None,
-        help="Workspace directory holding portfolio.md (default: current directory)",
+        help="Workspace directory holding portfolio.md and brief.md (default: current directory)",
     )
     tailor.add_argument(
         "--name", default=None, help="Suffix for the output folder name"
