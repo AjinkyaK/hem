@@ -54,6 +54,16 @@ uv run pre-commit run --all-files
 uv run pytest
 ```
 
+### Grounding-judge calibration
+
+A manual eval of the grounding judge against annotated fictional drafts. It needs `ANTHROPIC_API_KEY` and never runs in `pytest` or CI:
+
+```bash
+uv run python -m hem.calibration
+```
+
+See [`docs/grounding-calibration.md`](docs/grounding-calibration.md) for what it reports and how to read it.
+
 ### Fix
 
 ```bash
