@@ -5,12 +5,14 @@ A LangGraph-based workflow that tailors a Resume Draft from an Applicant's Portf
 ## Usage
 
 ```bash
-hem tailor <job> [--workspace PATH] [--revisions N] [--name NAME]
+hem tailor <job> [--workspace PATH] [--revisions N] [--poor-fit-threshold F] [--name NAME]
 ```
 
 `<job>` is a Job Posting URL, a path to a text file, or the pasted posting. The Workspace (default: the current directory) holds your `portfolio.md` and `brief.md`; copy [`examples/workspace/`](examples/workspace/) as a starter. Hem validates both before calling any model: the Portfolio's YAML front matter (your Fixed Facts), its `## <Employer>` / `### <Project> (<Role title>)` headings, and the Brief's `sections` and `page_budget`. Hem writes `resume.md`, `job-posting.md` and `review.md` into `resumes/<company>/<title>/` in the Workspace, replacing that folder on a rerun. `--name` adds a suffix to the folder name, so two postings with the same company and title don't overwrite each other.
 
 Every Resume Draft gets a Review. On a Critique, Hem writes the next Revision automatically, until a draft passes or the revision cap is reached: Revision 1 plus at most `--revisions` further Revisions (default 3). The run ends with the Verdict, the Revisions used, the stop reason (`passed` or `cap`) and the output folder. `review.md` opens with a header table and lists the remaining Critique items; a `resume.md` that did not pass starts with a status banner.
+
+Each Review also judges fit against a Checklist built once from the Job Details: single requirements, each "must" or "should". A Gap (a requirement the Portfolio facts can't support) never fails a draft, but every other "must" item has to be met. When Gaps cover more than `--poor-fit-threshold` of the "must" items (default 0.5), the run is a poor fit: it still tailors, and reports it in the summary, a `resume.md` banner and the Fit row of `review.md`, which also lists the Gaps and the Checklist results.
 
 Exit codes: `0` when a Resume Draft was written (passed or not), `2` for input or usage errors (a missing or invalid Portfolio or Brief, an unreachable Job Posting URL).
 
@@ -18,11 +20,12 @@ Exit codes: `0` when a Resume Draft was written (passed or not), `2` for input o
 
 - **run entry point** (`run.py`): reads the job input, loads the Workspace, runs the graph in one streaming call, and returns the run outcome (status, Revisions used, stop reason, output folder, exit code). The CLI (`cli.py`) is a thin argparse wrapper around it.
 - **Workspace loader** (`workspace.py`): reads `portfolio.md` and `brief.md`, splits each into YAML front matter and a markdown body, and validates them against the pydantic models in `types.py`. Errors name the file and the bad key, heading or date.
-- **graph factory** (`graph.py`): `build_graph(models)` builds the graph from a role -> chat model mapping (roles `extract` and `tailor`, defaults in `models.py`). The module-level `graph` that `langgraph.json` and LangGraph Studio load uses the default models. There is no checkpointer.
+- **graph factory** (`graph.py`): `build_graph(models)` builds the graph from a role -> chat model mapping (roles `extract`, `checklist`, `tailor` and `fit_judge`, defaults in `models.py`). The module-level `graph` that `langgraph.json` and LangGraph Studio load uses the default models. There is no checkpointer.
 - **parse_job_posting**: Detects whether the input is a URL or raw text; fetches and extracts clean article text using `httpx` and `trafilatura`.
 - **extract_job_details**: Uses Claude structured output (`pydantic` v2 `JobDetails`) to extract Job Details from the Job Posting.
+- **build_checklist**: Builds the Checklist once per run from the Job Details, splitting compound requirements. Code pre-marks Fixed Fact items as Gaps where it can (years of experience, named technologies); the checklist model decides the rest.
 - **tailor_resume**: Tailoring: turns the Portfolio, Brief and Job Details into the Resume Draft, and writes every later Revision. Its system prompt holds only method and truth rules, followed by the Portfolio and Brief word for word in `<portfolio>` / `<brief>` blocks. On a Revision, the user message also carries the previous draft and its full Critique.
-- **review_resume**: Review: runs the Reviewer's stages over the latest Resume Draft and merges their Critique items into one Verdict. Today that is the code checks in `review/` (Fixed Facts, Structure, Page budget). A pure-code conditional edge then routes back to `tailor_resume` on a Critique with Revisions left, or on to `write_out`.
+- **review_resume**: Review: runs the Reviewer's stages over the latest Resume Draft and merges their Critique items into one Verdict. Today that is the code checks in `review/` (Fixed Facts, Structure, Page budget) and the fit judge (`review/fit.py`), which marks each Checklist item met directly, met by rewording, or not met, from the Checklist, draft and Portfolio only. A pure-code conditional edge then routes back to `tailor_resume` on a Critique with Revisions left, or on to `write_out`.
 - **write_out**: The only node that writes to disk: writes the output folder in the Workspace.
 
 ## Development

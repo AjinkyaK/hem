@@ -8,23 +8,40 @@ from pydantic import SecretStr
 
 _HAIKU = "claude-haiku-4-5-20251001"
 
-Role = Literal["extract", "tailor"]
+Role = Literal["extract", "checklist", "tailor", "fit_judge"]
 
 EXTRACT_MODEL = _HAIKU
+CHECKLIST_MODEL = _HAIKU
 TAILOR_MODEL = _HAIKU
+# Placeholder until model choice is settled: the judges must not be the tailor.
+FIT_JUDGE_MODEL = "claude-sonnet-5-5"
 
-MODEL_IDS: dict[Role, str] = {"extract": EXTRACT_MODEL, "tailor": TAILOR_MODEL}
+MODEL_IDS: dict[Role, str] = {
+    "extract": EXTRACT_MODEL,
+    "checklist": CHECKLIST_MODEL,
+    "tailor": TAILOR_MODEL,
+    "fit_judge": FIT_JUDGE_MODEL,
+}
+
+THINKING_ROLES: frozenset[Role] = frozenset({"fit_judge"})
+"""Roles whose default chat model runs with extended thinking on."""
 
 
 class _ApiKeyKwargs(TypedDict, total=False):
     api_key: SecretStr
 
 
-def build_chat_model(model_id: str) -> ChatAnthropic:
+class _ThinkingKwargs(TypedDict, total=False):
+    thinking: dict[str, str]
+    output_config: dict[str, str]
+
+
+def build_chat_model(model_id: str, *, thinking: bool = False) -> ChatAnthropic:
     """Build a ChatAnthropic chat model for the given model id.
 
     Args:
         model_id: The Anthropic model id for the caller's role.
+        thinking: Whether to turn extended thinking on.
 
     Returns:
         A configured ChatAnthropic chat model.
@@ -35,6 +52,12 @@ def build_chat_model(model_id: str) -> ChatAnthropic:
     key_kwargs: _ApiKeyKwargs = {}
     if api_key is not None:
         key_kwargs["api_key"] = SecretStr(api_key)
+    # Current models reject a thinking budget: adaptive thinking plus effort
+    # is the only way to turn it on and set its depth.
+    thinking_kwargs: _ThinkingKwargs = {}
+    if thinking:
+        thinking_kwargs["thinking"] = {"type": "adaptive"}
+        thinking_kwargs["output_config"] = {"effort": "high"}
     return ChatAnthropic(
         model_name=model_id,
         max_retries=2,
@@ -42,4 +65,5 @@ def build_chat_model(model_id: str) -> ChatAnthropic:
         timeout=None,
         stop=None,
         **key_kwargs,
+        **thinking_kwargs,
     )

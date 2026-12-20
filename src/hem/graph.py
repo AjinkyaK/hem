@@ -8,7 +8,11 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from hem.models import MODEL_IDS, Role, build_chat_model
+from hem.models import MODEL_IDS, THINKING_ROLES, Role, build_chat_model
+from hem.nodes.build_checklist import build_checklist
+from hem.nodes.build_checklist import (
+    get_structured_model as checklist_structured_model,
+)
 from hem.nodes.extract_job_details import extract_job_details
 from hem.nodes.extract_job_details import (
     get_structured_model as extract_structured_model,
@@ -18,6 +22,7 @@ from hem.nodes.review_resume import review_resume
 from hem.nodes.tailor_resume import get_structured_model as tailor_structured_model
 from hem.nodes.tailor_resume import tailor_resume
 from hem.nodes.write_out import write_out
+from hem.review.fit import get_structured_model as fit_structured_model
 from hem.review.verdict import stop_reason
 from hem.state import AgentState, RunInput
 
@@ -43,7 +48,9 @@ def build_graph(
 
     def chat_model(role: Role) -> BaseChatModel:
         model = given.get(role)
-        return model if model is not None else build_chat_model(MODEL_IDS[role])
+        if model is not None:
+            return model
+        return build_chat_model(MODEL_IDS[role], thinking=role in THINKING_ROLES)
 
     builder = StateGraph(AgentState, input_schema=RunInput)
     builder.add_node("parse_job_posting", parse_job_posting)
@@ -55,18 +62,32 @@ def build_graph(
         ),
     )
     builder.add_node(
+        "build_checklist",
+        partial(
+            build_checklist,
+            model=checklist_structured_model(chat_model("checklist")),
+        ),
+    )
+    builder.add_node(
         "tailor_resume",
         partial(
             tailor_resume,
             model=tailor_structured_model(chat_model("tailor")),
         ),
     )
-    builder.add_node("review_resume", review_resume)
+    builder.add_node(
+        "review_resume",
+        partial(
+            review_resume,
+            fit_model=fit_structured_model(chat_model("fit_judge")),
+        ),
+    )
     builder.add_node("write_out", write_out)
 
     builder.add_edge(START, "parse_job_posting")
     builder.add_edge("parse_job_posting", "extract_job_details")
-    builder.add_edge("extract_job_details", "tailor_resume")
+    builder.add_edge("extract_job_details", "build_checklist")
+    builder.add_edge("build_checklist", "tailor_resume")
     builder.add_edge("tailor_resume", "review_resume")
     # The explicit path map is what lets Studio draw the tailor ⇄ review loop.
     builder.add_conditional_edges(

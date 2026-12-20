@@ -180,6 +180,75 @@ class CritiqueItem(BaseModel):
     fix: str
 
 
+Priority = Literal["must", "should"]
+"""How much the Job Posting asks for a checklist item."""
+
+ChecklistKind = Literal["capability", "fixed_fact"]
+"""Whether a checklist item can be met by rewording (capability) or not."""
+
+FitResult = Literal["met_directly", "met_by_rewording", "not_met"]
+"""The fit judge's call on one checklist item."""
+
+
+class ChecklistItem(BaseModel):
+    """One requirement of the Job Posting, judged on its own at every Review."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(default="", description="Numbered R1, R2, ... by code.")
+    requirement: str = Field(description="One requirement, never a compound one.")
+    priority: Priority
+    kind: ChecklistKind
+    gap: bool = Field(
+        default=False,
+        description=(
+            "For a fixed_fact item only: true when the Portfolio facts can't "
+            "support it."
+        ),
+    )
+
+
+class Checklist(BaseModel):
+    """The fixed list of requirements every Review judges a Resume Draft against."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ChecklistItem]
+
+
+class ItemJudgment(BaseModel):
+    """The fit judge's call on one checklist item, with its reason."""
+
+    id: str
+    result: FitResult
+    reason: str
+
+
+class FitJudgment(BaseModel):
+    """Structured output of the fit judge: one call per checklist item."""
+
+    results: list[ItemJudgment]
+
+
+class ChecklistResult(BaseModel):
+    """A checklist item and how the Resume Draft under Review meets it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    item: ChecklistItem
+    result: FitResult
+
+    @property
+    def met(self) -> bool:
+        """Whether the Resume Draft meets the item, directly or by rewording."""
+        return self.result != "not_met"
+
+    @property
+    def gap(self) -> bool:
+        """Whether the item is a Gap: pre-marked as one, and not met after all."""
+        return self.item.gap and not self.met
+
+
 class Verdict(BaseModel):
     """The outcome of one Review: a pass, or a Critique."""
 
@@ -187,8 +256,15 @@ class Verdict(BaseModel):
 
     revision: int
     critique: list[CritiqueItem]
+    checklist: list[ChecklistResult] = Field(default_factory=list)
 
     @property
     def passed(self) -> bool:
         """Whether the Resume Draft passed: no blocking Critique item."""
         return not any(item.severity == "blocking" for item in self.critique)
+
+    def met_count(self, priority: Priority) -> int:
+        """Count the checklist items of one priority the Resume Draft meets."""
+        return sum(
+            result.met and result.item.priority == priority for result in self.checklist
+        )

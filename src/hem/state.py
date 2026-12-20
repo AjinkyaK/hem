@@ -6,7 +6,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
-from hem.types import BriefSettings, JobDetails, PortfolioFacts, Verdict
+from hem.types import BriefSettings, Checklist, JobDetails, PortfolioFacts, Verdict
 
 
 class RunInput(TypedDict, total=False):
@@ -20,6 +20,7 @@ class RunInput(TypedDict, total=False):
     brief_settings: BriefSettings
     run_name: str | None
     revisions: int
+    poor_fit_threshold: float
 
 
 class AgentState(RunInput, total=False):
@@ -27,6 +28,7 @@ class AgentState(RunInput, total=False):
 
     messages: Annotated[list[BaseMessage], add_messages]
     job_details: JobDetails | None
+    checklist: Checklist | None
     resume_draft: str | None
     revision: int
     verdict: Verdict | None

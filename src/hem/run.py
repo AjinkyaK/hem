@@ -10,6 +10,7 @@ from langchain_core.runnables import RunnableConfig
 
 from hem.graph import build_graph
 from hem.models import Role
+from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD, is_poor_fit
 from hem.review.verdict import DEFAULT_REVISIONS, StopReason, stop_reason
 from hem.state import AgentState, RunInput
 from hem.types import Verdict
@@ -39,6 +40,7 @@ class RunSettings:
 
     name: str | None = None
     revisions: int = DEFAULT_REVISIONS
+    poor_fit_threshold: float = DEFAULT_POOR_FIT_THRESHOLD
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class RunOutcome:
     exit_code: int
     revisions_used: int
     stop_reason: StopReason
+    poor_fit: bool = False
 
 
 def read_job_input(job: str) -> str:
@@ -105,6 +108,10 @@ def run_outcome(state: AgentState) -> RunOutcome:
         exit_code=EXIT_CODES[status],
         revisions_used=verdict.revision - 1,
         stop_reason=reason,
+        poor_fit=is_poor_fit(
+            verdict,
+            state.get("poor_fit_threshold", DEFAULT_POOR_FIT_THRESHOLD),
+        ),
     )
 
 
@@ -141,6 +148,7 @@ async def run_tailor(
         "brief_settings": loaded.brief_settings,
         "run_name": settings.name,
         "revisions": settings.revisions,
+        "poor_fit_threshold": settings.poor_fit_threshold,
     }
     config: RunnableConfig = {"recursion_limit": recursion_limit(settings.revisions)}
 
