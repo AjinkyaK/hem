@@ -3,7 +3,7 @@
   "graphs": {
     "agent": {
       "path": "./src/hem/graph.py:graph",
-      "description": "Autonomous single-pass run. Inputs: job_posting (text or URL), workspace (path), portfolio (portfolio.md text), portfolio_facts (its parsed front matter), brief (brief.md text), brief_settings (its parsed front matter), run_name (optional folder suffix)."
+      "description": "Autonomous run: tailor, then review and revise until the Resume Draft passes or the revision cap is reached. Inputs: job_posting (text or URL), workspace (path), portfolio (portfolio.md text), portfolio_facts (its parsed front matter), brief (brief.md text), brief_settings (its parsed front matter), run_name (optional folder suffix), revisions (further Revisions allowed after Revision 1, default 3)."
     }
   },
   "env": ".env",

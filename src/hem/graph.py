@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from functools import partial
+from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
@@ -13,10 +14,17 @@ from hem.nodes.extract_job_details import (
     get_structured_model as extract_structured_model,
 )
 from hem.nodes.parse_job_posting import parse_job_posting
+from hem.nodes.review_resume import review_resume
 from hem.nodes.tailor_resume import get_structured_model as tailor_structured_model
 from hem.nodes.tailor_resume import tailor_resume
 from hem.nodes.write_out import write_out
+from hem.review.verdict import stop_reason
 from hem.state import AgentState, RunInput
+
+
+def route_after_review(state: AgentState) -> Literal["tailor_resume", "write_out"]:
+    """Revise on a Critique with Revisions left; otherwise write the run out."""
+    return "tailor_resume" if stop_reason(state) is None else "write_out"
 
 
 def build_graph(
@@ -53,12 +61,19 @@ def build_graph(
             model=tailor_structured_model(chat_model("tailor")),
         ),
     )
+    builder.add_node("review_resume", review_resume)
     builder.add_node("write_out", write_out)
 
     builder.add_edge(START, "parse_job_posting")
     builder.add_edge("parse_job_posting", "extract_job_details")
     builder.add_edge("extract_job_details", "tailor_resume")
-    builder.add_edge("tailor_resume", "write_out")
+    builder.add_edge("tailor_resume", "review_resume")
+    # The explicit path map is what lets Studio draw the tailor ⇄ review loop.
+    builder.add_conditional_edges(
+        "review_resume",
+        route_after_review,
+        {"tailor_resume": "tailor_resume", "write_out": "write_out"},
+    )
     builder.add_edge("write_out", END)
 
     compiled = builder.compile()

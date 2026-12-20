@@ -1,4 +1,4 @@
-"""Node for generating the first Resume Draft (Revision 1) via Tailoring."""
+"""Node that writes every Resume Draft: Revision 1 and each later Revision."""
 
 import json
 from typing import cast
@@ -9,10 +9,11 @@ from langchain_core.runnables import Runnable, RunnableConfig
 
 from hem.models import TAILOR_MODEL, build_chat_model
 from hem.prompts.tailor_resume import (
+    REVISION_REQUEST,
     TAILOR_RESUME_SYSTEM_PROMPT,
 )
 from hem.state import AgentState
-from hem.types import JobDetails, TailorOutput
+from hem.types import JobDetails, TailorOutput, Verdict
 
 
 def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
@@ -39,6 +40,24 @@ def _block(label: str, text: str) -> str:
     return f"<{label}>\n{text}{closing}</{label}>"
 
 
+def render_critique(verdict: Verdict) -> str:
+    """Render a Verdict's Critique items, one per line, for the tailor."""
+    return "".join(
+        f"- {item.id} ({item.severity}) at {item.location}. {item.check}: "
+        f"{item.evidence} Fix: {item.fix}\n"
+        for item in verdict.critique
+    )
+
+
+def revision_request(resume_draft: str, verdict: Verdict) -> str:
+    """Ask for the next Revision of a Resume Draft, with its full Critique."""
+    return (
+        f"{REVISION_REQUEST}\n\n"
+        f"{_block('resume_draft', resume_draft)}\n\n"
+        f"{_block('critique', render_critique(verdict))}"
+    )
+
+
 async def tailor_resume(
     state: AgentState,
     _config: RunnableConfig | None = None,
@@ -62,11 +81,17 @@ async def tailor_resume(
     else:
         details_str = str(job_details)
 
+    user_parts = [f"Job Details:\n{details_str}"]
+    verdict = state.get("verdict")
+    previous_draft = state.get("resume_draft")
+    if verdict is not None and previous_draft:
+        user_parts.append(revision_request(previous_draft, verdict))
+
     structured_model = model if model is not None else get_structured_model()
     result = await structured_model.ainvoke(
         [
             SystemMessage(content=system_prompt(portfolio, brief)),
-            HumanMessage(content=f"Job Details:\n{details_str}"),
+            HumanMessage(content="\n\n".join(user_parts)),
         ]
     )
 
@@ -75,4 +100,4 @@ async def tailor_resume(
         if isinstance(result, TailorOutput)
         else cast(dict, result)["resume"]
     )
-    return {"resume_draft": resume_text, "revision": 1}
+    return {"resume_draft": resume_text, "revision": state.get("revision", 0) + 1}

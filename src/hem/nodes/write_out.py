@@ -6,12 +6,14 @@ from pathlib import Path
 
 from langchain_core.runnables import RunnableConfig
 
+from hem.review.verdict import DEFAULT_REVISIONS, StopReason, stop_reason
 from hem.state import AgentState
-from hem.types import JobDetails
+from hem.types import JobDetails, Verdict
 
-NOT_REVIEWED_BANNER = (
-    "> **Not reviewed.** No Reviewer checked this Resume Draft. "
-    "Check every line against your Portfolio before you send it."
+NOT_PASSED_BANNER = (
+    "> **Not passed.** This Resume Draft still has blocking Critique items "
+    "(see review.md). Fix them and check every line against your Portfolio "
+    "before you send it."
 )
 
 
@@ -36,17 +38,52 @@ def output_folder(workspace: Path, job_details: JobDetails, name: str | None) ->
     return workspace / "resumes" / company / title
 
 
-def render_review(job_details: JobDetails) -> str:
-    """Render the review report for a Resume Draft no Reviewer has checked."""
-    key_themes = ", ".join(job_details.key_themes)
+NO_ITEMS = "None.\n"
+
+
+def status_banners(verdict: Verdict) -> list[str]:
+    """Return the status lines that open resume.md, if any."""
+    return [] if verdict.passed else [NOT_PASSED_BANNER]
+
+
+def render_resume(resume_draft: str, verdict: Verdict) -> str:
+    """Render resume.md: any status banners, then the Resume Draft."""
+    banners = "".join(f"{banner}\n\n" for banner in status_banners(verdict))
+    return f"{banners}{resume_draft}"
+
+
+def render_review(
+    job_details: JobDetails, verdict: Verdict, reason: StopReason, revisions: int
+) -> str:
+    """Render review.md: a header table, then one section per report part."""
+    rows = [
+        ("Verdict", "Passed" if verdict.passed else "Not passed"),
+        (
+            "Revisions used",
+            f"{verdict.revision - 1} of {revisions} further Revisions "
+            f"(stopped: {reason})",
+        ),
+        ("Key themes", ", ".join(job_details.key_themes)),
+    ]
+    table = "".join(f"| **{label}** | {value} |\n" for label, value in rows)
+    sections = [render_remaining_critique(verdict)]
     return (
         f"# Review: {job_details.title}, {job_details.company}\n"
         "\n"
         "| | |\n"
         "|---|---|\n"
-        "| **Verdict** | Not reviewed |\n"
-        f"| **Key themes** | {key_themes} |\n"
+        f"{table}" + "".join(f"\n{section}" for section in sections)
     )
+
+
+def render_remaining_critique(verdict: Verdict) -> str:
+    """Render the Critique items the final Resume Draft still has."""
+    items = "".join(
+        f"- **{item.id} ({item.severity}, {item.location}).** "
+        f"{item.check}: {item.evidence} Fix: {item.fix}\n"
+        for item in verdict.critique
+    )
+    return f"## Remaining Critique\n\n{items or NO_ITEMS}"
 
 
 async def write_out(
@@ -71,16 +108,25 @@ async def write_out(
         raise ValueError("write_out: resume_draft is null")
     if not resume_draft.strip():
         raise ValueError("write_out: resume_draft is empty")
+    verdict = state.get("verdict")
+    if verdict is None:
+        raise ValueError("write_out: verdict is null")
+    reason = stop_reason(state)
+    if reason is None:
+        raise ValueError("write_out: the Revisions have not stopped")
 
     folder = output_folder(Path(workspace), job_details, state.get("run_name"))
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
 
+    revisions = state.get("revisions", DEFAULT_REVISIONS)
     (folder / "resume.md").write_text(
-        f"{NOT_REVIEWED_BANNER}\n\n{resume_draft}", encoding="utf-8"
+        render_resume(resume_draft, verdict), encoding="utf-8"
     )
     (folder / "job-posting.md").write_text(job_posting, encoding="utf-8")
-    (folder / "review.md").write_text(render_review(job_details), encoding="utf-8")
+    (folder / "review.md").write_text(
+        render_review(job_details, verdict, reason, revisions), encoding="utf-8"
+    )
 
     return {"output_dir": str(folder)}

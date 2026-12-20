@@ -11,7 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from hem.errors import InputError
 from hem.models import Role
-from hem.run import RunOutcome, RunSettings, RunStatus, run_tailor
+from hem.run import RunOutcome, RunSettings, RunStatus, StopReason, run_tailor
 from hem.types import JobDetails, TailorOutput
 
 EXAMPLE_WORKSPACE = Path(__file__).parent.parent / "examples" / "workspace"
@@ -19,7 +19,9 @@ SAMPLE_FOLDER = Path("resumes") / "lumen-freight" / "staff-platform-engineer"
 JOB_POSTING = (EXAMPLE_WORKSPACE / SAMPLE_FOLDER / "job-posting.md").read_text(
     encoding="utf-8"
 )
-DRAFT = "# Priya Raman\n\n## Summary\nPlatform engineer.\n"
+PASSING_DRAFT = (EXAMPLE_WORKSPACE / SAMPLE_FOLDER / "resume.md").read_text(
+    encoding="utf-8"
+)
 
 
 @pytest.fixture
@@ -52,25 +54,51 @@ def job_details_reply(
     )
 
 
-def fake_models(draft: str = DRAFT, **job: str) -> dict[Role, ScriptedChatModel]:
+def fake_models(*drafts: str, **job: str) -> dict[Role, ScriptedChatModel]:
+    """Script one Job Details reply and one tailor reply per Revision."""
     return {
         "extract": scripted(job_details_reply(**job)),
         "tailor": scripted(
-            structured_reply(TailorOutput, thinking="plan", resume=draft)
+            *(
+                structured_reply(TailorOutput, thinking="plan", resume=draft)
+                for draft in drafts or (PASSING_DRAFT,)
+            )
         ),
     }
 
 
-async def test_run_writes_the_resume_draft_into_the_job_folder(workspace: Path):
+def draft_with(old: str, new: str) -> str:
+    """Return the passing draft with one edit, asserting `old` is in it."""
+    assert old in PASSING_DRAFT
+    return PASSING_DRAFT.replace(old, new, 1)
+
+
+REWORDED_DRAFT = draft_with("Platform and backend", "Backend and platform")
+
+
+def read(folder: Path, filename: str) -> str:
+    return (folder / filename).read_text(encoding="utf-8")
+
+
+async def test_a_draft_that_passes_review_on_revision_1_is_written_as_is(
+    workspace: Path,
+):
+    # The example resume writes "~3M", "~50K", "MTTR" and "Mon YYYY" dates where
+    # the Portfolio says "3 million", "50,000", "mean time to recovery" and
+    # YYYY-MM, so this also proves the Fixed Facts check normalises them.
     outcome = await run_tailor(
         JOB_POSTING, workspace, RunSettings(), models=fake_models()
     )
 
     folder = workspace / SAMPLE_FOLDER
     assert outcome == RunOutcome(
-        status=RunStatus.UNREVIEWED, output_dir=folder, exit_code=0
+        status=RunStatus.PASSED,
+        output_dir=folder,
+        exit_code=0,
+        revisions_used=0,
+        stop_reason=StopReason.PASSED,
     )
-    assert (folder / "resume.md").read_text(encoding="utf-8").endswith(DRAFT)
+    assert read(folder, "resume.md") == PASSING_DRAFT
 
 
 async def test_run_copies_the_job_posting_and_writes_a_review_report(
@@ -79,53 +107,47 @@ async def test_run_copies_the_job_posting_and_writes_a_review_report(
     await run_tailor(JOB_POSTING, workspace, RunSettings(), models=fake_models())
 
     folder = workspace / SAMPLE_FOLDER
-    assert (folder / "job-posting.md").read_text(encoding="utf-8") == JOB_POSTING
-    assert (folder / "review.md").read_text(encoding="utf-8") == (
+    assert read(folder, "job-posting.md") == JOB_POSTING
+    assert read(folder, "review.md") == (
         "# Review: Staff Platform Engineer, Lumen Freight\n"
         "\n"
         "| | |\n"
         "|---|---|\n"
-        "| **Verdict** | Not reviewed |\n"
+        "| **Verdict** | Passed |\n"
+        "| **Revisions used** | 0 of 3 further Revisions (stopped: passed) |\n"
         "| **Key themes** | internal developer platform, event-driven systems |\n"
+        "\n"
+        "## Remaining Critique\n"
+        "\n"
+        "None.\n"
     )
-
-
-async def test_unreviewed_resume_draft_opens_with_a_banner(workspace: Path):
-    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=fake_models())
-
-    resume = (workspace / SAMPLE_FOLDER / "resume.md").read_text(encoding="utf-8")
-    assert resume.splitlines()[0].startswith("> **Not reviewed.**")
 
 
 async def test_rerun_replaces_the_whole_job_folder(workspace: Path):
     folder = workspace / SAMPLE_FOLDER
     await run_tailor(
-        JOB_POSTING, workspace, RunSettings(), models=fake_models(draft="# First\n")
+        JOB_POSTING, workspace, RunSettings(), models=fake_models(REWORDED_DRAFT)
     )
     (folder / "notes.md").write_text("stale", encoding="utf-8")
 
-    await run_tailor(
-        JOB_POSTING, workspace, RunSettings(), models=fake_models(draft="# Second\n")
-    )
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=fake_models())
 
     assert sorted(p.name for p in folder.iterdir()) == [
         "job-posting.md",
         "resume.md",
         "review.md",
     ]
-    assert (folder / "resume.md").read_text(encoding="utf-8").endswith("# Second\n")
+    assert read(folder, "resume.md") == PASSING_DRAFT
 
 
 async def test_name_suffix_keeps_two_runs_for_the_same_job_apart(workspace: Path):
-    await run_tailor(
-        JOB_POSTING, workspace, RunSettings(), models=fake_models(draft="# Plain\n")
-    )
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=fake_models())
 
     outcome = await run_tailor(
         JOB_POSTING,
         workspace,
         RunSettings(name="Chicago Office"),
-        models=fake_models(draft="# Named\n"),
+        models=fake_models(REWORDED_DRAFT),
     )
 
     named = (
@@ -135,12 +157,8 @@ async def test_name_suffix_keeps_two_runs_for_the_same_job_apart(workspace: Path
         / "staff-platform-engineer-chicago-office"
     )
     assert outcome.output_dir == named
-    assert (named / "resume.md").read_text(encoding="utf-8").endswith("# Named\n")
-    assert (
-        (workspace / SAMPLE_FOLDER / "resume.md")
-        .read_text(encoding="utf-8")
-        .endswith("# Plain\n")
-    )
+    assert read(named, "resume.md") == REWORDED_DRAFT
+    assert read(workspace / SAMPLE_FOLDER, "resume.md") == PASSING_DRAFT
 
 
 async def test_folder_names_are_lowercase_hyphenated_slugs(workspace: Path):
@@ -381,5 +399,281 @@ async def test_run_reports_one_progress_line_per_finished_node(workspace: Path):
         "✓ parse_job_posting",
         "✓ extract_job_details",
         "✓ tailor_resume (Revision 1)",
+        "✓ review_resume (Revision 1: passed)",
         "✓ write_out",
     ]
+
+
+async def remaining_critique(workspace: Path, draft: str) -> list[str]:
+    """Review one draft with no further Revisions and return its Critique lines."""
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models=fake_models(draft),
+    )
+    review = read(outcome.output_dir, "review.md")
+    return [line for line in review.splitlines() if line.startswith("- **C")]
+
+
+def assert_one_blocking_item(critique: list[str], *mentions: str) -> None:
+    [item] = critique
+    assert "blocking" in item
+    for mention in mentions:
+        assert mention in item
+
+
+@pytest.mark.parametrize(
+    ("draft", "mentions"),
+    [
+        pytest.param(
+            PASSING_DRAFT[: PASSING_DRAFT.index("## Education")],
+            ["education"],
+            id="missing-section",
+        ),
+        pytest.param(
+            draft_with("## Summary", "## Profile"),
+            ["summary"],
+            id="renamed-section",
+        ),
+        pytest.param(
+            PASSING_DRAFT[: PASSING_DRAFT.index("## Skills")]
+            + PASSING_DRAFT[PASSING_DRAFT.index("## Education") :]
+            + "\n"
+            + PASSING_DRAFT[
+                PASSING_DRAFT.index("## Skills") : PASSING_DRAFT.index("## Education")
+            ],
+            ["order"],
+            id="out-of-order",
+        ),
+    ],
+)
+async def test_missing_or_out_of_order_sections_are_a_blocking_critique_item(
+    workspace: Path, draft: str, mentions: list[str]
+):
+    critique = await remaining_critique(workspace, draft)
+
+    assert_one_blocking_item(critique, "Structure", *mentions)
+
+
+MENTORING = "- Mentored two engineers through their first on-call rotations\n"
+
+
+@pytest.mark.parametrize(
+    ("draft", "mentions"),
+    [
+        pytest.param(
+            draft_with(MENTORING, MENTORING * 26),
+            ["lines", "54", "50"],
+            id="over-the-line-budget",
+        ),
+        pytest.param(
+            draft_with(
+                "45 to 8 minutes.\n",
+                "45 to 8 minutes."
+                + " Shipped platform tooling for every team." * 70
+                + "\n",
+            ),
+            ["words", "650"],
+            id="over-the-word-budget",
+        ),
+    ],
+)
+async def test_a_draft_over_the_page_budget_is_a_blocking_critique_item(
+    workspace: Path, draft: str, mentions: list[str]
+):
+    critique = await remaining_critique(workspace, draft)
+
+    assert_one_blocking_item(critique, "Page budget", *mentions)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "mentions"),
+    [
+        pytest.param("# Priya Raman", "# Priya Ramen", ["Priya Ramen"], id="name"),
+        pytest.param(
+            "priya.raman@example.com", "priya@example.com", ["priya@"], id="email"
+        ),
+        pytest.param("+1 555 0142", "+1 555 0199", ["0199"], id="phone"),
+        pytest.param(
+            "### Brightleaf Health | Remote",
+            "### Brightleaf Medical | Remote",
+            ["Brightleaf Medical"],
+            id="employer",
+        ),
+        pytest.param(
+            "### Brightleaf Health | Remote",
+            "### Brightleaf Health | Boston, MA",
+            ["Boston, MA"],
+            id="employer-location",
+        ),
+        pytest.param(
+            "**Software Engineer** | *Jan 2017",
+            "**Senior Software Engineer** | *Jan 2017",
+            ["Senior Software Engineer"],
+            id="role-title",
+        ),
+        pytest.param(
+            "*Jun 2019 – Mar 2022*",
+            "*Jun 2018 – Mar 2022*",
+            ["Jun 2018"],
+            id="role-start-date",
+        ),
+        pytest.param(
+            "*Mar 2022 – Present*", "*Mar 2022 – Dec 2024*", ["Dec 2024"], id="role-end"
+        ),
+        pytest.param(
+            "B.S. Computer Science", "M.S. Computer Science", ["M.S."], id="degree"
+        ),
+        pytest.param("*Dec 2016*", "*May 2016*", ["May 2016"], id="education-date"),
+        pytest.param(
+            "8 years of experience",
+            "9 years of experience",
+            ["9 years"],
+            id="years-of-experience",
+        ),
+        pytest.param("~3M events/day", "~5M events/day", ["5M"], id="number"),
+        pytest.param(
+            "Kafka, gRPC", "Kafka, Airflow, gRPC", ["Airflow"], id="unknown-technology"
+        ),
+        pytest.param(
+            "Python reminder worker",
+            "Python reminder worker on AWS Lambda",
+            ["Lambda"],
+            id="unknown-technology-mid-sentence",
+        ),
+    ],
+)
+async def test_a_fixed_fact_mismatch_is_a_blocking_critique_item(
+    workspace: Path, old: str, new: str, mentions: list[str]
+):
+    critique = await remaining_critique(workspace, draft_with(old, new))
+
+    assert_one_blocking_item(critique, "Fixed Facts", *mentions)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param("~3M events/day", "3 million events a day", id="spelt-number"),
+        pytest.param("~50K quotes/day", "50,000 quotes a day", id="comma-number"),
+        pytest.param(
+            "Mentored two engineers", "Mentored 2 engineers", id="number-word"
+        ),
+        pytest.param(
+            "*Mar 2022 – Present*", "*March 2022 – Present*", id="full-month-name"
+        ),
+    ],
+)
+async def test_numbers_and_dates_written_another_way_still_match_the_portfolio(
+    workspace: Path, old: str, new: str
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=0),
+        models=fake_models(draft_with(old, new)),
+    )
+
+    assert outcome.status == RunStatus.PASSED
+
+
+AIRFLOW_DRAFT = draft_with("Kafka, gRPC", "Kafka, Airflow, gRPC")
+
+
+async def test_a_critique_is_revised_until_the_draft_passes(workspace: Path):
+    models = fake_models(AIRFLOW_DRAFT, PASSING_DRAFT)
+
+    outcome = await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    assert outcome == RunOutcome(
+        status=RunStatus.PASSED,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=0,
+        revisions_used=1,
+        stop_reason=StopReason.PASSED,
+    )
+    assert read(outcome.output_dir, "resume.md") == PASSING_DRAFT
+
+
+async def test_the_tailor_revises_with_the_previous_draft_and_its_critique(
+    workspace: Path,
+):
+    models = fake_models(AIRFLOW_DRAFT, PASSING_DRAFT)
+
+    await run_tailor(JOB_POSTING, workspace, RunSettings(), models=models)
+
+    [first_call, second_call] = models["tailor"].received
+    first_user, second_user = first_call[-1], second_call[-1]
+    assert isinstance(second_user, HumanMessage)
+    assert isinstance(second_user.content, str)
+    assert "Airflow" not in str(first_user.content)
+    assert AIRFLOW_DRAFT in second_user.content
+    assert "Airflow appears nowhere in the Portfolio" in second_user.content
+    assert second_call[0] == first_call[0]
+
+
+async def test_reaching_the_revision_cap_writes_the_draft_with_a_not_passed_banner(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(),
+        models=fake_models(*[AIRFLOW_DRAFT] * 4),
+    )
+
+    assert outcome == RunOutcome(
+        status=RunStatus.GROUNDED_NOT_PASSED,
+        output_dir=workspace / SAMPLE_FOLDER,
+        exit_code=0,
+        revisions_used=3,
+        stop_reason=StopReason.CAP,
+    )
+    resume = read(outcome.output_dir, "resume.md")
+    assert resume.splitlines()[0].startswith("> **Not passed.**")
+    assert resume.endswith(AIRFLOW_DRAFT)
+    review = read(outcome.output_dir, "review.md")
+    assert "| **Verdict** | Not passed |" in review
+    assert "| **Revisions used** | 3 of 3 further Revisions (stopped: cap) |" in review
+    assert (
+        '- **C1 (blocking, Skills \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} "'
+        in review
+    )
+    assert "Fix: Remove Airflow" in review
+
+
+async def test_revisions_setting_caps_the_further_revisions(workspace: Path):
+    lines: list[str] = []
+
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=1),
+        models=fake_models(AIRFLOW_DRAFT, AIRFLOW_DRAFT),
+        on_progress=lines.append,
+    )
+
+    assert (outcome.revisions_used, outcome.stop_reason) == (1, StopReason.CAP)
+    assert lines == [
+        "✓ parse_job_posting",
+        "✓ extract_job_details",
+        "✓ tailor_resume (Revision 1)",
+        "✓ review_resume (Revision 1: Critique, 1 blocking)",
+        "✓ tailor_resume (Revision 2)",
+        "✓ review_resume (Revision 2: Critique, 1 blocking)",
+        "✓ write_out",
+    ]
+
+
+async def test_a_large_revision_cap_is_not_cut_short_by_the_step_limit(
+    workspace: Path,
+):
+    outcome = await run_tailor(
+        JOB_POSTING,
+        workspace,
+        RunSettings(revisions=12),
+        models=fake_models(*[AIRFLOW_DRAFT] * 13),
+    )
+
+    assert (outcome.revisions_used, outcome.stop_reason) == (12, StopReason.CAP)

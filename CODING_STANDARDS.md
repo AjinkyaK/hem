@@ -26,7 +26,7 @@ async def tailor_resume(
 
     structured_model = model if model is not None else get_structured_model()
     ...
-    return {"resume_draft": resume_text, "revision": 1}
+    return {"resume_draft": resume_text, "revision": state.get("revision", 0) + 1}
 ```
 
 - **Guards first.** Read each required field with `state.get(...)` and validate it before any model call or side effect. Raise `ValueError("<node>: <field> is empty")` for a blank string and `ValueError("<node>: <field> is null")` for a missing value.
