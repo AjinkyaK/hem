@@ -14,7 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from hem.types import CritiqueItem, Employer, PortfolioFacts
+from hem.types import LOCATION_SEPARATOR, CritiqueItem, Employer, PortfolioFacts
+from hem.workspace import INDEPENDENT_PROJECTS
 
 _MONTHS = {
     name: number
@@ -108,9 +109,6 @@ _PHONE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 _TOKEN = re.compile(r"[A-Za-z][\w+#]*(?:['\u2019.\-/][\w+#]+)*")
 _ROLE_LINE = re.compile(r"^\*\*(?P<title>[^*]+)\*\*(?P<rest>.*)$")
 _NOT_TECHNOLOGIES = {"present", *_MONTHS}
-INDEPENDENT_PROJECTS = "independent projects"
-LOCATION_SEPARATOR = " \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} "
-"""Joins the parts of a Critique item's location, after the section name."""
 
 
 @dataclass(frozen=True)
@@ -161,9 +159,8 @@ def _draft_lines(resume_draft: str) -> Iterator[_Line]:
             yield _Line(text=text, section=section, heading=heading)
 
 
-def _blocking(line: _Line | str, fact: str, evidence: str, fix: str) -> CritiqueItem:
-    return CritiqueItem(
-        severity="blocking",
+def _fact_item(line: _Line | str, fact: str, evidence: str, fix: str) -> CritiqueItem:
+    return CritiqueItem.blocking(
         location=line.location if isinstance(line, _Line) else line,
         check=f"Fixed Facts: {fact}",
         evidence=evidence,
@@ -253,7 +250,7 @@ class _Checker:
         contact = self.facts.contact
         if _EMAIL.search(resume_draft) is None:
             self.items.append(
-                _blocking(
+                _fact_item(
                     "Header",
                     "contact details",
                     f"The Portfolio email {contact.email} is missing.",
@@ -262,7 +259,7 @@ class _Checker:
             )
         if _PHONE.search(_URL.sub("", resume_draft)) is None:
             self.items.append(
-                _blocking(
+                _fact_item(
                     "Header",
                     "contact details",
                     f"The Portfolio phone number {contact.phone} is missing.",
@@ -274,7 +271,7 @@ class _Checker:
         name = line.text[2:].strip()
         if name != self.facts.name:
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "name",
                     f"The draft names the Applicant {name!r}; the Portfolio says "
@@ -288,7 +285,7 @@ class _Checker:
         for email in _EMAIL.findall(line.text):
             if email != contact.email:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "contact details",
                         f"Email {email} is not the Portfolio email {contact.email}.",
@@ -299,7 +296,7 @@ class _Checker:
         for url in _URL.findall(line.text):
             if url not in urls:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "contact details",
                         f"Link {url} is not one of the Portfolio links.",
@@ -310,7 +307,7 @@ class _Checker:
         for phone in _PHONE.findall(without_links):
             if _digits(phone) != _digits(contact.phone):
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "contact details",
                         f"Phone number {phone.strip()} is not the Portfolio phone "
@@ -325,13 +322,13 @@ class _Checker:
         return self._employers.get(name)
 
     def _check_employer(self, line: _Line) -> None:
-        if line.heading.lower() == INDEPENDENT_PROJECTS:
+        if line.heading.lower() == INDEPENDENT_PROJECTS.lower():
             return
         name, _, location = (part.strip() for part in line.heading.partition("|"))
         employer = self._employers.get(name)
         if employer is None:
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "employer",
                     f"{name!r} is not an employer in the Portfolio "
@@ -341,7 +338,7 @@ class _Checker:
             )
         elif location and location != employer.location:
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "employer",
                     f"{name} is in {employer.location!r} in the Portfolio, not "
@@ -351,7 +348,7 @@ class _Checker:
             )
 
     def _check_role(self, line: _Line) -> None:
-        if line.heading.lower() == INDEPENDENT_PROJECTS:
+        if line.heading.lower() == INDEPENDENT_PROJECTS.lower():
             self._check_free_text(line)
             return
         employer = self._employer(line)
@@ -365,7 +362,7 @@ class _Checker:
         if role is None:
             titles = ", ".join(role.title for role in employer.roles)
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "role title",
                     f"{title!r} is not a role at {employer.name} in the Portfolio "
@@ -378,7 +375,7 @@ class _Checker:
         dates = _DATE_RANGE.search(match["rest"])
         if dates is None:
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "dates",
                     f"No date range found for {title}; the Portfolio has {expected}.",
@@ -389,7 +386,7 @@ class _Checker:
         start, end = _parse_date(dates["start"]), _parse_date(dates["end"])
         if (start, end) != (role.start, role.end):
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "dates",
                     f"The draft dates {title} at {employer.name} "
@@ -411,7 +408,7 @@ class _Checker:
                 for education in self.facts.education
             )
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "education",
                     f"{line.heading!r} does not match the Portfolio education "
@@ -430,7 +427,7 @@ class _Checker:
         for match in _DATE.finditer(line.text):
             if _year_month(match) != education.end:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "dates",
                         f"The draft dates {degree} {match[0]}; the Portfolio has "
@@ -444,7 +441,7 @@ class _Checker:
         for match in _DATE.finditer(text):
             if _year_month(match) not in self._dates:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "dates",
                         f"{match[0]} is not a date in the Portfolio.",
@@ -454,7 +451,7 @@ class _Checker:
         for match in _YEARS_OF_EXPERIENCE.finditer(text):
             if int(match["years"]) != self.facts.years_experience:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "years of experience",
                         f"The draft says {match[0]!r}; the Portfolio says "
@@ -466,7 +463,7 @@ class _Checker:
         for written, value in _numbers(rest):
             if value not in self._portfolio_numbers:
                 self.items.append(
-                    _blocking(
+                    _fact_item(
                         line,
                         "number",
                         f"{written.strip()} appears nowhere in the Portfolio.",
@@ -487,7 +484,7 @@ class _Checker:
             ):
                 continue
             self.items.append(
-                _blocking(
+                _fact_item(
                     line,
                     "named technology",
                     f"{token} appears nowhere in the Portfolio.",

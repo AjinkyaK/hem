@@ -4,7 +4,7 @@ The prompt holds only the auditor instructions. The stage appends the Applicant'
 Portfolio word for word after it. The judge never sees the Job Details or the Brief.
 """
 
-GROUNDING_SYSTEM_PROMPT = """# Your role
+GROUNDING_JUDGE_SYSTEM_PROMPT = """# Your role
 
 You are an auditor checking a Resume Draft against the Applicant's Portfolio. You are not a co-author: you are rewarded for finding Claims the Portfolio does not support, not for approving the draft. Do not suggest improvements to the writing.
 

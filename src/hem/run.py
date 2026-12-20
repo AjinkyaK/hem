@@ -2,30 +2,21 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
+from hem.errors import InputError
 from hem.graph import build_graph
 from hem.models import Role
-from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD, is_poor_fit
-from hem.review.grounding import is_grounded
-from hem.review.verdict import DEFAULT_REVISIONS, StopReason, best_draft, stop_reason
+from hem.review.fit_judge import DEFAULT_POOR_FIT_THRESHOLD
+from hem.review.summary import RunStatus, summarise_run
+from hem.review.verdict import DEFAULT_REVISIONS, StopReason
 from hem.state import AgentState, RunInput
-from hem.types import Verdict
 from hem.workspace import load_workspace
 
 INPUT_ERROR_EXIT_CODE = 2
-
-
-class RunStatus(StrEnum):
-    """How far a run's Resume Draft can be trusted."""
-
-    PASSED = "passed"
-    GROUNDED_NOT_PASSED = "grounded_not_passed"
-    NO_GROUNDED_DRAFT = "no_grounded_draft"
 
 
 EXIT_CODES: dict[RunStatus, int] = {
@@ -58,14 +49,22 @@ class RunOutcome:
 
 
 def read_job_input(job: str) -> str:
-    """Return the file's text when `job` names a file, else `job` itself."""
+    """Return the file's text when `job` names a file, else `job` itself.
+
+    Raises:
+        InputError: The Job Posting, pasted or read from the file, is blank.
+    """
     path = Path(job)
     try:
         is_file = path.is_file()
     except (OSError, ValueError):
         # Pasted posting text can be too long or hold characters a path can't.
         is_file = False
-    return path.read_text(encoding="utf-8") if is_file else job
+    text = path.read_text(encoding="utf-8") if is_file else job
+    if not text.strip():
+        source = f"the file {path}" if is_file else "the pasted text"
+        raise InputError(f"No Job Posting: {source} is blank.")
+    return text
 
 
 def recursion_limit(revisions: int) -> int:
@@ -92,32 +91,16 @@ def progress_line(node: str, update: AgentState | None) -> str:
     return f"✓ {node}"
 
 
-def run_status(verdict: Verdict, grounded: bool) -> RunStatus:
-    """Return how far the best Resume Draft can be trusted."""
-    if not grounded:
-        return RunStatus.NO_GROUNDED_DRAFT
-    return RunStatus.PASSED if verdict.passed else RunStatus.GROUNDED_NOT_PASSED
-
-
 def run_outcome(state: AgentState) -> RunOutcome:
     """Read the run outcome from the graph's final state."""
-    verdict = state.get("verdict")
-    reviewed = state.get("reviewed_drafts", [])
-    reason = stop_reason(state)
-    if verdict is None or not reviewed or reason is None:
-        raise ValueError("run ended before its Resume Draft got a Verdict")
-    best = best_draft(reviewed)
-    status = run_status(best.verdict, is_grounded(best.claims))
+    summary = summarise_run(state)
     return RunOutcome(
-        status=status,
+        status=summary.status,
         output_dir=Path(state.get("output_dir", "")),
-        exit_code=EXIT_CODES[status],
-        revisions_used=verdict.revision - 1,
-        stop_reason=reason,
-        poor_fit=is_poor_fit(
-            best.verdict,
-            state.get("poor_fit_threshold", DEFAULT_POOR_FIT_THRESHOLD),
-        ),
+        exit_code=EXIT_CODES[summary.status],
+        revisions_used=summary.revisions_used,
+        stop_reason=summary.stop_reason,
+        poor_fit=summary.poor_fit,
     )
 
 

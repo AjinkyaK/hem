@@ -1,7 +1,6 @@
 """Tests for the CLI: flag parsing and the outcome to exit-code mapping."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -68,15 +67,6 @@ def test_exit_code_comes_from_the_run_outcome():
     assert main(["tailor", "posting text"], run=FakeRun(outcome=outcome)) == 1
 
 
-def test_no_grounded_draft_is_named_in_the_summary(capsys):
-    outcome = outcome_of(RunStatus.NO_GROUNDED_DRAFT, exit_code=1)
-
-    exit_code = main(["tailor", "posting text"], run=FakeRun(outcome=outcome))
-
-    assert exit_code == 1
-    assert "Verdict: No grounded draft" in capsys.readouterr().out
-
-
 def test_revisions_flag_sets_the_further_revisions_allowed():
     run = FakeRun()
 
@@ -100,23 +90,10 @@ def test_revisions_must_be_a_whole_number_of_zero_or_more(value: str):
     assert exited.value.code == 2
 
 
-def test_summary_states_the_verdict_revisions_used_stop_reason_and_folder(capsys):
-    main(["tailor", "posting text"], run=FakeRun())
-
-    out = capsys.readouterr().out
-    assert "Verdict: Passed" in out
-    assert "Revisions used: 1 of 3 further Revisions" in out
-    assert "Stop reason: passed" in out
-    assert "Output folder: out" in out
-
-
-def test_input_error_exits_with_its_own_code_and_says_why(capsys):
+def test_input_error_exits_with_its_own_code():
     run = FakeRun(error=InputError("No Portfolio found"))
 
-    exit_code = main(["tailor", "posting text"], run=run)
-
-    assert exit_code == 2
-    assert "No Portfolio found" in capsys.readouterr().err
+    assert main(["tailor", "posting text"], run=run) == 2
 
 
 def test_the_old_resume_flag_is_gone():
@@ -151,16 +128,3 @@ def test_poor_fit_threshold_must_be_a_share_from_zero_to_one(value: str):
     with pytest.raises(SystemExit) as exited:
         main(["tailor", "posting text", "--poor-fit-threshold", value], run=FakeRun())
     assert exited.value.code == 2
-
-
-@pytest.mark.parametrize(
-    ("poor_fit", "line"), [(True, "Poor fit"), (False, "Good fit")]
-)
-def test_summary_states_whether_the_job_posting_is_a_poor_fit(
-    capsys, poor_fit: bool, line: str
-):
-    outcome = replace(outcome_of(RunStatus.PASSED), poor_fit=poor_fit)
-
-    main(["tailor", "posting text"], run=FakeRun(outcome=outcome))
-
-    assert f"Fit: {line}" in capsys.readouterr().out

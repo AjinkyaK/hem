@@ -6,21 +6,22 @@ from pathlib import Path
 
 from langchain_core.runnables import RunnableConfig
 
-from hem.review.fit import (
-    DEFAULT_POOR_FIT_THRESHOLD,
-    gap_count,
-    is_poor_fit,
-)
-from hem.review.grounding import is_grounded
-from hem.review.verdict import DEFAULT_REVISIONS, StopReason, best_draft, stop_reason
+from hem.review.fit_judge import gap_count
+from hem.review.summary import STATUS_LABELS, RunStatus, RunSummary, summarise_run
+from hem.review.verdict import DEFAULT_REVISIONS
 from hem.state import AgentState
-from hem.types import ChecklistResult, Claim, JobDetails, ReviewedDraft, Verdict
+from hem.text import normalise_whitespace
+from hem.types import ChecklistResult, Claim, JobDetails, Verdict
 
 NOT_PASSED_BANNER = (
     "> **Not passed.** This Resume Draft still has blocking Critique items "
     "(see review.md). Fix them and check every line against your Portfolio "
     "before you send it."
 )
+
+UNKNOWN_COMPANY = "unknown-company"
+UNKNOWN_TITLE = "unknown-title"
+NO_ITEMS = "None.\n"
 
 
 def slugify(text: str) -> str:
@@ -30,13 +31,9 @@ def slugify(text: str) -> str:
 
 def output_folder(workspace: Path, job_details: JobDetails, name: str | None) -> Path:
     """Return `resumes/<company>/<title>[-<name>]/` inside the Workspace."""
-    company = slugify(job_details.company)
-    title = slugify(job_details.title)
     # An empty slug would point the folder at a parent, which a rerun then deletes.
-    if not company or not title:
-        raise ValueError(
-            "write_out: job_details company and title need a letter or digit"
-        )
+    company = slugify(job_details.company) or UNKNOWN_COMPANY
+    title = slugify(job_details.title) or UNKNOWN_TITLE
     if name:
         suffix = slugify(name)
         if suffix:
@@ -44,82 +41,52 @@ def output_folder(workspace: Path, job_details: JobDetails, name: str | None) ->
     return workspace / "resumes" / company / title
 
 
-NO_ITEMS = "None.\n"
-
-
-def poor_fit_banner(verdict: Verdict) -> str:
-    """Say how many "must" items are Gaps, for a Job Posting that is a poor fit."""
+def gap_share(verdict: Verdict) -> str:
+    """State how many "must" items are Gaps, out of all the "must" items."""
     gaps, musts = gap_count(verdict)
-    return (
-        f'> **Poor fit.** Gaps cover {gaps} of {musts} "must" items in this Job '
-        "Posting (see review.md). Weigh that before you apply."
-    )
+    return f'{gaps} of {musts} "must" items'
 
 
-def status_banners(
-    verdict: Verdict, poor_fit_threshold: float = DEFAULT_POOR_FIT_THRESHOLD
-) -> list[str]:
+def status_banners(summary: RunSummary) -> list[str]:
     """Return the status lines that open resume.md, if any."""
-    banners = [] if verdict.passed else [NOT_PASSED_BANNER]
-    if is_poor_fit(verdict, poor_fit_threshold):
-        banners.append(poor_fit_banner(verdict))
+    banners = [] if summary.status == RunStatus.PASSED else [NOT_PASSED_BANNER]
+    if summary.poor_fit:
+        banners.append(
+            f"> **Poor fit.** Gaps cover {gap_share(summary.best.verdict)} in this "
+            "Job Posting (see review.md). Weigh that before you apply."
+        )
     return banners
 
 
-def render_resume(
-    resume_draft: str,
-    verdict: Verdict,
-    poor_fit_threshold: float = DEFAULT_POOR_FIT_THRESHOLD,
-) -> str:
-    """Render resume.md: any status banners, then the Resume Draft."""
-    banners = "".join(
-        f"{banner}\n\n" for banner in status_banners(verdict, poor_fit_threshold)
-    )
-    return f"{banners}{resume_draft}"
+def render_resume(summary: RunSummary) -> str:
+    """Render resume.md: any status banners, then the best Resume Draft."""
+    banners = "".join(f"{banner}\n\n" for banner in status_banners(summary))
+    return f"{banners}{summary.best.resume_draft}"
 
 
-def fit_summary(verdict: Verdict, poor_fit_threshold: float) -> str:
-    """State the fit, as Gaps out of the "must" items."""
-    gaps, musts = gap_count(verdict)
-    fit = "Poor fit" if is_poor_fit(verdict, poor_fit_threshold) else "Good fit"
-    return f'{fit} (Gaps: {gaps} of {musts} "must" items)'
-
-
-def verdict_label(verdict: Verdict, grounded: bool) -> str:
-    """State the best Resume Draft's Verdict for the review.md header."""
-    if not grounded:
-        return "No grounded draft"
-    return "Passed" if verdict.passed else "Not passed"
-
-
-def best_draft_label(best: ReviewedDraft) -> str:
+def best_draft_label(summary: RunSummary) -> str:
     """Name the Revision written as resume.md, or say none was grounded."""
-    if not is_grounded(best.claims):
+    if summary.status == RunStatus.NO_GROUNDED_DRAFT:
         return "None (no Revision was grounded)"
-    return f"Revision {best.verdict.revision}"
+    return f"Revision {summary.best.verdict.revision}"
 
 
-def render_review(
-    job_details: JobDetails,
-    best: ReviewedDraft,
-    last_revision: int,
-    reason: StopReason,
-    revisions: int,
-    poor_fit_threshold: float = DEFAULT_POOR_FIT_THRESHOLD,
-) -> str:
+def render_review(job_details: JobDetails, summary: RunSummary, revisions: int) -> str:
     """Render review.md: a header table, then one section per report part.
 
     Every part but the Revisions used describes the best Resume Draft.
     """
-    verdict, claims = best.verdict, best.claims
+    verdict, claims = summary.best.verdict, summary.best.claims
+    fit = "Poor fit" if summary.poor_fit else "Good fit"
     rows = [
-        ("Verdict", verdict_label(verdict, is_grounded(claims))),
+        ("Verdict", STATUS_LABELS[summary.status]),
         (
             "Revisions used",
-            f"{last_revision - 1} of {revisions} further Revisions (stopped: {reason})",
+            f"{summary.revisions_used} of {revisions} further Revisions "
+            f"(stopped: {summary.stop_reason})",
         ),
-        ("Best draft", best_draft_label(best)),
-        ("Fit", fit_summary(verdict, poor_fit_threshold)),
+        ("Best draft", best_draft_label(summary)),
+        ("Fit", f"{fit} (Gaps: {gap_share(verdict)})"),
         ("Key themes", ", ".join(job_details.key_themes)),
     ]
     table = "".join(f"| **{label}** | {value} |\n" for label, value in rows)
@@ -160,7 +127,7 @@ def _result_label(result: ChecklistResult) -> str:
 
 
 def render_checklist_results(verdict: Verdict) -> str:
-    """Render each checklist item with its priority and how the draft meets it."""
+    """Render each Checklist item with its priority and how the draft meets it."""
     rows = "".join(
         f"| {result.item.requirement} | {result.item.priority}"
         f"{' (Fixed Fact)' if result.item.kind == 'fixed_fact' else ''} "
@@ -192,7 +159,7 @@ def render_reworded_claims(claims: list[Claim]) -> str:
 
 
 def _cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
+    return normalise_whitespace(text).replace("|", "\\|")
 
 
 def render_remaining_critique(verdict: Verdict) -> str:
@@ -213,7 +180,7 @@ async def write_out(
 
     This is the only node that writes to disk. A rerun replaces the whole folder.
     resume.md is the best Revision's Resume Draft, not the last. When no
-    Revision was grounded, no Resume Draft is written: only the review is.
+    Revision was grounded, no Resume Draft is written: only review.md is.
     """
     workspace = state.get("workspace", "")
     if not workspace or not workspace.strip():
@@ -224,40 +191,19 @@ async def write_out(
     job_details = state.get("job_details")
     if job_details is None:
         raise ValueError("write_out: job_details is null")
-    verdict = state.get("verdict")
-    if verdict is None:
-        raise ValueError("write_out: verdict is null")
-    reviewed = state.get("reviewed_drafts", [])
-    if not reviewed:
-        raise ValueError("write_out: reviewed_drafts is empty")
-    reason = stop_reason(state)
-    if reason is None:
-        raise ValueError("write_out: the Revisions have not stopped")
+    summary = summarise_run(state)
 
     folder = output_folder(Path(workspace), job_details, state.get("run_name"))
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
 
-    revisions = state.get("revisions", DEFAULT_REVISIONS)
-    poor_fit_threshold = state.get("poor_fit_threshold", DEFAULT_POOR_FIT_THRESHOLD)
-    best = best_draft(reviewed)
-    if is_grounded(best.claims):
-        (folder / "resume.md").write_text(
-            render_resume(best.resume_draft, best.verdict, poor_fit_threshold),
-            encoding="utf-8",
-        )
+    if summary.status != RunStatus.NO_GROUNDED_DRAFT:
+        (folder / "resume.md").write_text(render_resume(summary), encoding="utf-8")
     (folder / "job-posting.md").write_text(job_posting, encoding="utf-8")
+    revisions = state.get("revisions", DEFAULT_REVISIONS)
     (folder / "review.md").write_text(
-        render_review(
-            job_details,
-            best,
-            verdict.revision,
-            reason,
-            revisions,
-            poor_fit_threshold,
-        ),
-        encoding="utf-8",
+        render_review(job_details, summary, revisions), encoding="utf-8"
     )
 
     return {"output_dir": str(folder)}

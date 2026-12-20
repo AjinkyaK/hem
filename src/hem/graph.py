@@ -8,7 +8,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from hem.models import MODEL_IDS, THINKING_ROLES, Role, build_chat_model
+from hem.models import Role, default_chat_model
 from hem.nodes.build_checklist import build_checklist
 from hem.nodes.build_checklist import (
     get_structured_model as checklist_structured_model,
@@ -22,8 +22,10 @@ from hem.nodes.review_resume import review_resume
 from hem.nodes.tailor_resume import get_structured_model as tailor_structured_model
 from hem.nodes.tailor_resume import tailor_resume
 from hem.nodes.write_out import write_out
-from hem.review.fit import get_structured_model as fit_structured_model
-from hem.review.grounding import get_structured_model as grounding_structured_model
+from hem.review.fit_judge import get_structured_model as fit_judge_structured_model
+from hem.review.grounding_judge import (
+    get_structured_model as grounding_judge_structured_model,
+)
 from hem.review.verdict import stop_reason
 from hem.state import AgentState, RunInput
 
@@ -49,9 +51,7 @@ def build_graph(
 
     def chat_model(role: Role) -> BaseChatModel:
         model = given.get(role)
-        if model is not None:
-            return model
-        return build_chat_model(MODEL_IDS[role], thinking=role in THINKING_ROLES)
+        return model if model is not None else default_chat_model(role)
 
     builder = StateGraph(AgentState, input_schema=RunInput)
     builder.add_node("parse_job_posting", parse_job_posting)
@@ -80,8 +80,10 @@ def build_graph(
         "review_resume",
         partial(
             review_resume,
-            grounding_model=grounding_structured_model(chat_model("grounding_judge")),
-            fit_model=fit_structured_model(chat_model("fit_judge")),
+            grounding_model=grounding_judge_structured_model(
+                chat_model("grounding_judge")
+            ),
+            fit_model=fit_judge_structured_model(chat_model("fit_judge")),
         ),
     )
     builder.add_node("write_out", write_out)

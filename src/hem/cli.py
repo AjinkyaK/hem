@@ -8,22 +8,15 @@ from pathlib import Path
 from typing import Protocol
 
 from hem.errors import InputError
-from hem.review.fit import DEFAULT_POOR_FIT_THRESHOLD
+from hem.review.fit_judge import DEFAULT_POOR_FIT_THRESHOLD
+from hem.review.summary import STATUS_LABELS
 from hem.review.verdict import DEFAULT_REVISIONS
 from hem.run import (
     INPUT_ERROR_EXIT_CODE,
     RunOutcome,
     RunSettings,
-    RunStatus,
     run_tailor,
 )
-
-VERDICTS: dict[RunStatus, str] = {
-    RunStatus.PASSED: "Passed",
-    RunStatus.GROUNDED_NOT_PASSED: "Not passed",
-    RunStatus.NO_GROUNDED_DRAFT: "No grounded draft",
-}
-"""How the summary states each run status."""
 
 
 class RunTailor(Protocol):
@@ -138,7 +131,7 @@ def main(argv: Sequence[str] | None = None, run: RunTailor | None = None) -> int
 def summary(outcome: RunOutcome, settings: RunSettings) -> str:
     """Describe how a run ended, for the last lines of the CLI output."""
     return (
-        f"\nVerdict: {VERDICTS[outcome.status]}\n"
+        f"\nVerdict: {STATUS_LABELS[outcome.status]}\n"
         f"Revisions used: {outcome.revisions_used} of {settings.revisions} "
         "further Revisions\n"
         f"Stop reason: {outcome.stop_reason}\n"
