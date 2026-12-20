@@ -1,6 +1,6 @@
-"""System prompt for building the checklist every Review judges fit against."""
+"""System prompt for building the Checklist every Review judges fit against."""
 
-BUILD_CHECKLIST_SYSTEM_PROMPT = """You turn the Job Details of a Job Posting into a checklist of requirements. Every Review of a Resume Draft judges it against this checklist, so make each item one requirement that can be judged on its own.
+BUILD_CHECKLIST_SYSTEM_PROMPT = """You turn the Job Details of a Job Posting into a Checklist of requirements. Every Review of a Resume Draft judges it against this Checklist, so make each item one requirement that can be judged on its own.
 
 # Items
 

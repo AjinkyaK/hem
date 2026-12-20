@@ -33,12 +33,6 @@ def run_code_checks(
     ]
 
 
-def _blocking(location: str, check: str, evidence: str, fix: str) -> CritiqueItem:
-    return CritiqueItem(
-        severity="blocking", location=location, check=check, evidence=evidence, fix=fix
-    )
-
-
 def section_headings(resume_draft: str) -> list[str]:
     """Return the draft's `##` headings, lowercased, in order."""
     return [
@@ -53,7 +47,7 @@ def check_structure(resume_draft: str, sections: list[str]) -> list[CritiqueItem
     headings = section_headings(resume_draft)
     required = [section.lower() for section in sections]
     items = [
-        _blocking(
+        CritiqueItem.blocking(
             location=f"Section {section!r}",
             check=STRUCTURE,
             evidence=f"The Brief requires a '## {section}' section; none found.",
@@ -66,7 +60,7 @@ def check_structure(resume_draft: str, sections: list[str]) -> list[CritiqueItem
     expected = [section for section in required if section in headings]
     if list(dict.fromkeys(present)) != expected:
         items.append(
-            _blocking(
+            CritiqueItem.blocking(
                 location="Section order",
                 check=STRUCTURE,
                 evidence=(
@@ -89,7 +83,7 @@ def check_page_budget(resume_draft: str, budget: PageBudget) -> list[CritiqueIte
     items: list[CritiqueItem] = []
     if lines > budget.lines:
         items.append(
-            _blocking(
+            CritiqueItem.blocking(
                 location="Whole draft",
                 check=PAGE_BUDGET,
                 evidence=f"{lines} non-blank lines; the Brief allows {budget.lines}.",
@@ -98,7 +92,7 @@ def check_page_budget(resume_draft: str, budget: PageBudget) -> list[CritiqueIte
         )
     if words > budget.words:
         items.append(
-            _blocking(
+            CritiqueItem.blocking(
                 location="Whole draft",
                 check=PAGE_BUDGET,
                 evidence=f"{words} words; the Brief allows {budget.words}.",

@@ -3,9 +3,12 @@
 from langchain_core.runnables import Runnable, RunnableConfig
 
 from hem.review.code_checks import run_code_checks
-from hem.review.fit import get_structured_model as get_fit_model
-from hem.review.fit import judge_fit
-from hem.review.grounding import grounding_critique, judge_grounding
+from hem.review.fit_judge import get_structured_model as get_fit_judge_model
+from hem.review.fit_judge import judge_fit
+from hem.review.grounding_judge import (
+    get_structured_model as get_grounding_judge_model,
+)
+from hem.review.grounding_judge import grounding_critique, judge_grounding
 from hem.review.verdict import merge_verdict
 from hem.state import AgentState
 from hem.types import CritiqueItem, ReviewedDraft
@@ -45,13 +48,12 @@ async def review_resume(
     if checklist is None:
         raise ValueError("review_resume: checklist is null")
 
-    claims = await judge_grounding(resume_draft, portfolio, grounding_model)
-    fit = await judge_fit(
-        resume_draft,
-        portfolio,
-        checklist,
-        fit_model if fit_model is not None else get_fit_model(),
+    grounding_judge = (
+        grounding_model if grounding_model is not None else get_grounding_judge_model()
     )
+    fit_judge = fit_model if fit_model is not None else get_fit_judge_model()
+    claims = await judge_grounding(resume_draft, portfolio, grounding_judge)
+    fit = await judge_fit(resume_draft, portfolio, checklist, fit_judge)
     critique: list[CritiqueItem] = [
         *run_code_checks(resume_draft, portfolio, portfolio_facts, brief_settings),
         *grounding_critique(claims),

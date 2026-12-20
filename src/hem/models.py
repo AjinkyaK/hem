@@ -1,10 +1,16 @@
 """Shared chat-model factory and the model id for each LLM role."""
 
 import os
-from typing import Literal, TypedDict
+from collections.abc import Sequence
+from typing import Literal, TypedDict, TypeVar
 
 from langchain_anthropic import ChatAnthropic
-from pydantic import SecretStr
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
+from langchain_core.runnables import Runnable
+from pydantic import BaseModel, SecretStr
+
+_Schema = TypeVar("_Schema", bound=BaseModel)
 
 _HAIKU = "claude-haiku-4-5-20251001"
 
@@ -29,6 +35,12 @@ MODEL_IDS: dict[Role, str] = {
 
 THINKING_ROLES: frozenset[Role] = frozenset({"fit_judge"})
 """Roles whose default chat model runs with extended thinking on."""
+
+# With thinking on, or on a model that rejects forced tool use, the default
+# function-calling method's tool call isn't forced and may not come back:
+# native structured output works on all of them.
+JSON_SCHEMA_ROLES: frozenset[Role] = frozenset({"grounding_judge", "fit_judge"})
+"""Roles whose structured output uses the native `json_schema` method."""
 
 
 class _ApiKeyKwargs(TypedDict, total=False):
@@ -71,3 +83,39 @@ def build_chat_model(model_id: str, *, thinking: bool = False) -> ChatAnthropic:
         **key_kwargs,
         **thinking_kwargs,
     )
+
+
+def default_chat_model(role: Role) -> ChatAnthropic:
+    """Build the role's default chat model, with thinking on where the role needs it."""
+    return build_chat_model(MODEL_IDS[role], thinking=role in THINKING_ROLES)
+
+
+def structured_model(
+    role: Role, schema: type[BaseModel], chat_model: BaseChatModel | None = None
+) -> Runnable:
+    """Bind a structured-output schema to a role's chat model.
+
+    Args:
+        role: The model role; it picks the default chat model and the method.
+        schema: The pydantic schema the model must reply with.
+        chat_model: The chat model to bind; defaults to the role's default.
+
+    Returns:
+        The chat model with the schema bound.
+    """
+    chat = chat_model if chat_model is not None else default_chat_model(role)
+    if role in JSON_SCHEMA_ROLES:
+        return chat.with_structured_output(schema, method="json_schema")
+    return chat.with_structured_output(schema)
+
+
+async def ainvoke_structured(
+    model: Runnable, messages: Sequence[BaseMessage], schema: type[_Schema]
+) -> _Schema:
+    """Call a structured model and return its reply as the schema.
+
+    A bound model may hand back a plain dict rather than the schema object, so
+    the reply is validated into the schema when it isn't one already.
+    """
+    reply = await model.ainvoke(list(messages))
+    return reply if isinstance(reply, schema) else schema.model_validate(reply)

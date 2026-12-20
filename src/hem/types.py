@@ -179,15 +179,30 @@ class CritiqueItem(BaseModel):
     evidence: str
     fix: str
 
+    @classmethod
+    def blocking(cls, location: str, check: str, evidence: str, fix: str) -> Self:
+        """Build a blocking Critique item."""
+        return cls(
+            severity="blocking",
+            location=location,
+            check=check,
+            evidence=evidence,
+            fix=fix,
+        )
+
+
+LOCATION_SEPARATOR = " \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} "
+"""Joins the parts of a Critique item's location, after the section name."""
+
 
 Priority = Literal["must", "should"]
-"""How much the Job Posting asks for a checklist item."""
+"""How much the Job Posting asks for a Checklist item."""
 
 ChecklistKind = Literal["capability", "fixed_fact"]
-"""Whether a checklist item can be met by rewording (capability) or not."""
+"""Whether a Checklist item can be met by rewording (capability) or not."""
 
 FitResult = Literal["met_directly", "met_by_rewording", "not_met"]
-"""The fit judge's call on one checklist item."""
+"""The fit judge's call on one Checklist item."""
 
 
 class ChecklistItem(BaseModel):
@@ -217,7 +232,7 @@ class Checklist(BaseModel):
 
 
 class ItemJudgment(BaseModel):
-    """The fit judge's call on one checklist item, with its reason."""
+    """The fit judge's call on one Checklist item, with its reason."""
 
     id: str
     result: FitResult
@@ -225,13 +240,13 @@ class ItemJudgment(BaseModel):
 
 
 class FitJudgment(BaseModel):
-    """Structured output of the fit judge: one call per checklist item."""
+    """Structured output of the fit judge: one call per Checklist item."""
 
     results: list[ItemJudgment]
 
 
 class ChecklistResult(BaseModel):
-    """A checklist item and how the Resume Draft under Review meets it."""
+    """A Checklist item and how the Resume Draft under Review meets it."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -264,7 +279,7 @@ class Verdict(BaseModel):
         return not any(item.severity == "blocking" for item in self.critique)
 
     def met_count(self, priority: Priority) -> int:
-        """Count the checklist items of one priority the Resume Draft meets."""
+        """Count the Checklist items of one priority the Resume Draft meets."""
         return sum(
             result.met and result.item.priority == priority for result in self.checklist
         )

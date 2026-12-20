@@ -1,4 +1,4 @@
-"""Node that builds the checklist each Review judges the Resume Draft's fit by."""
+"""Node that builds the Checklist each Review judges the Resume Draft's fit by."""
 
 import json
 import re
@@ -7,7 +7,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable, RunnableConfig
 
-from hem.models import CHECKLIST_MODEL, build_chat_model
+from hem.models import ainvoke_structured, structured_model
 from hem.prompts.build_checklist import BUILD_CHECKLIST_SYSTEM_PROMPT
 from hem.state import AgentState
 from hem.types import Checklist, ChecklistItem, PortfolioFacts
@@ -17,9 +17,8 @@ _TOKEN = re.compile(r"[A-Za-z][\w+#.]*[\w+#]|[A-Za-z]")
 
 
 def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
-    """Bind the Checklist schema to the checklist role's chat model."""
-    chat = chat_model if chat_model is not None else build_chat_model(CHECKLIST_MODEL)
-    return chat.with_structured_output(Checklist)
+    """Bind the Checklist schema to the `checklist` role's chat model."""
+    return structured_model("checklist", Checklist, chat_model)
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -44,10 +43,10 @@ def _named_technologies(requirement: str) -> list[str]:
 
 
 def code_gap(requirement: str, portfolio: str, facts: PortfolioFacts) -> bool | None:
-    """Decide whether a fixed-fact item is a Gap, or None when code can't tell.
+    """Decide whether a Fixed Fact item is a Gap, or None when code can't tell.
 
     Code decides years of experience and named technologies. Anything else is
-    left to the checklist model.
+    left to the `checklist` role's model.
     """
     years = _YEARS.search(requirement)
     if years:
@@ -63,7 +62,7 @@ def code_gap(requirement: str, portfolio: str, facts: PortfolioFacts) -> bool | 
 
 
 def mark_gaps(checklist: Checklist, portfolio: str, facts: PortfolioFacts) -> Checklist:
-    """Number the items R1, R2, ... and pre-mark the fixed-fact items that are Gaps.
+    """Number the items R1, R2, ... and pre-mark the Fixed Fact items that are Gaps.
 
     A capability item is never pre-marked: only the fit judge can tell whether
     Portfolio experience, reworded, meets it.
@@ -83,7 +82,7 @@ async def build_checklist(
     _config: RunnableConfig | None = None,
     model: Runnable | None = None,
 ) -> AgentState:
-    """Build the run's checklist from the Job Details, with Gaps pre-marked."""
+    """Build the run's Checklist from the Job Details, with Gaps pre-marked."""
     job_details = state.get("job_details")
     if job_details is None:
         raise ValueError("build_checklist: job_details is null")
@@ -94,8 +93,9 @@ async def build_checklist(
     if portfolio_facts is None:
         raise ValueError("build_checklist: portfolio_facts is null")
 
-    structured_model = model if model is not None else get_structured_model()
-    result = await structured_model.ainvoke(
+    checklist_model = model if model is not None else get_structured_model()
+    checklist = await ainvoke_structured(
+        checklist_model,
         [
             SystemMessage(
                 content=f"{BUILD_CHECKLIST_SYSTEM_PROMPT}\n"
@@ -105,10 +105,7 @@ async def build_checklist(
                 content="Job Details:\n"
                 + json.dumps(job_details.model_dump(by_alias=True), indent=2)
             ),
-        ]
-    )
-
-    checklist = (
-        result if isinstance(result, Checklist) else Checklist.model_validate(result)
+        ],
+        Checklist,
     )
     return {"checklist": mark_gaps(checklist, portfolio, portfolio_facts)}

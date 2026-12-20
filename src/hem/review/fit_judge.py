@@ -1,4 +1,4 @@
-"""The fit judge stage: how the Resume Draft meets the checklist, and poor fit."""
+"""The fit judge stage: how the Resume Draft meets the Checklist, and poor fit."""
 
 from dataclasses import dataclass
 
@@ -6,10 +6,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
-from hem.models import FIT_JUDGE_MODEL, build_chat_model
+from hem.models import ainvoke_structured, structured_model
 from hem.prompts.fit_judge import FIT_JUDGE_SYSTEM_PROMPT
-from hem.review.fixed_facts import LOCATION_SEPARATOR
 from hem.types import (
+    LOCATION_SEPARATOR,
     Checklist,
     ChecklistItem,
     ChecklistResult,
@@ -25,14 +25,7 @@ DEFAULT_POOR_FIT_THRESHOLD = 0.5
 
 def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
     """Bind the FitJudgment schema to the fit judge role's chat model."""
-    chat = (
-        chat_model
-        if chat_model is not None
-        else build_chat_model(FIT_JUDGE_MODEL, thinking=True)
-    )
-    # With thinking on, or on a model that rejects forced tool use, the tool
-    # call isn't forced and may not come back: native structured output is safe.
-    return chat.with_structured_output(FitJudgment, method="json_schema")
+    return structured_model("fit_judge", FitJudgment, chat_model)
 
 
 @dataclass(frozen=True)
@@ -44,12 +37,12 @@ class FitReview:
 
 
 def kind_label(item: ChecklistItem) -> str:
-    """Name a checklist item's kind as prose writes it."""
+    """Name a Checklist item's kind as prose writes it."""
     return "Fixed Fact" if item.kind == "fixed_fact" else "capability"
 
 
 def render_checklist(checklist: Checklist) -> str:
-    """Render the checklist, one item per line, marking its Gaps."""
+    """Render the Checklist, one item per line, marking its Gaps."""
     return "".join(
         f"- {item.id} ({item.priority}, {kind_label(item)}) {item.requirement}"
         f"{' [Gap: no Anchor found]' if item.gap else ''}\n"
@@ -60,14 +53,15 @@ def render_checklist(checklist: Checklist) -> str:
 async def judge_fit(
     resume_draft: str, portfolio: str, checklist: Checklist, model: Runnable
 ) -> FitReview:
-    """Judge each checklist item against the Resume Draft and the Portfolio.
+    """Judge each Checklist item against the Resume Draft and the Portfolio.
 
     The judge never sees the Brief. Code enforces two rules the prompt states:
-    a fixed-fact item can't be met by rewording, and an item the judge skipped
+    a Fixed Fact item can't be met by rewording, and an item the judge skipped
     is not met. Each unmet item that isn't a Gap becomes a Critique item,
     blocking for "must" and minor for "should".
     """
-    reply = await model.ainvoke(
+    judgment = await ainvoke_structured(
+        model,
         [
             SystemMessage(
                 content=f"{FIT_JUDGE_SYSTEM_PROMPT}\n"
@@ -77,10 +71,8 @@ async def judge_fit(
                 content=f"<checklist>\n{render_checklist(checklist)}</checklist>\n\n"
                 f"<resume_draft>\n{resume_draft}\n</resume_draft>"
             ),
-        ]
-    )
-    judgment = (
-        reply if isinstance(reply, FitJudgment) else FitJudgment.model_validate(reply)
+        ],
+        FitJudgment,
     )
     calls = {call.id: call for call in judgment.results}
 

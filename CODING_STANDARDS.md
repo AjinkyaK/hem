@@ -8,6 +8,7 @@ Some existing code predates a rule here; each gap is tracked as a GitHub issue. 
 
 - Name things with [`GLOSSARY.md`](GLOSSARY.md) terms: snake_case in code (`resume_draft`, `job_details`), Capitalized in prose (docstrings, prompts, user-facing messages: "Resume Draft", "Job Details").
 - One name per node, shared across the node function, its module `nodes/<node>.py`, its graph node id, and its prompt module `prompts/<node>.py`.
+- One name per Review stage that calls a model, shared across its module `review/<stage>.py`, its prompt module `prompts/<stage>.py` and its model role (`grounding_judge`, `fit_judge`).
 
 ## Nodes
 
@@ -36,9 +37,9 @@ async def tailor_resume(
 
 ## Models and schemas
 
-- Construct `ChatAnthropic` in one shared factory (`models.py`), and define each role's model id once there. The graph factory passes each node its role's chat model; nodes add `.with_structured_output(...)` where they need it.
+- Construct `ChatAnthropic` in one shared factory (`models.py`), and define each role's model id once there. The graph factory passes each node its role's chat model. Bind a schema with `structured_model(role, schema, chat_model)` and call it with `ainvoke_structured(...)`, both in `models.py`, so each role's defaults (model id, thinking, structured-output method) are read from one place.
 - Structured-output schemas are pydantic models in `types.py`. Fields are snake_case in Python, with camelCase `Field(alias=...)` for the LLM and `populate_by_name=True`.
-- System prompts are `<NODE>_SYSTEM_PROMPT` string constants in `prompts/<node>.py`. The node builds the `HumanMessage` from state.
+- System prompts are `<NODE>_SYSTEM_PROMPT` string constants in `prompts/<node>.py`, or `<STAGE>_SYSTEM_PROMPT` in `prompts/<stage>.py` for a Review stage. The node or stage builds the `HumanMessage`.
 
 ## State
 

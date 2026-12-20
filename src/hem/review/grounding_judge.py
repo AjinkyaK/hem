@@ -6,10 +6,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
-from hem.models import GROUNDING_JUDGE_MODEL, build_chat_model
-from hem.prompts.grounding import GROUNDING_SYSTEM_PROMPT
-from hem.review.fixed_facts import LOCATION_SEPARATOR
-from hem.types import Claim, CritiqueItem, GroundingOutput
+from hem.models import ainvoke_structured, structured_model
+from hem.prompts.grounding_judge import GROUNDING_JUDGE_SYSTEM_PROMPT
+from hem.text import normalise_whitespace
+from hem.types import LOCATION_SEPARATOR, Claim, CritiqueItem, GroundingOutput
 
 INVENTED_CLAIM = "Invented Claim"
 STRETCH = "Stretch"
@@ -21,24 +21,17 @@ _GROUNDING_FIX = (
 
 def get_structured_model(chat_model: BaseChatModel | None = None) -> Runnable:
     """Bind the GroundingOutput schema to the grounding judge's chat model."""
-    chat = (
-        chat_model
-        if chat_model is not None
-        else build_chat_model(GROUNDING_JUDGE_MODEL)
-    )
-    # The judge's model may reject forced tool use, which the default
-    # function-calling method relies on; native structured output works on all.
-    return chat.with_structured_output(GroundingOutput, method="json_schema")
+    return structured_model("grounding_judge", GroundingOutput, chat_model)
 
 
 def system_prompt(portfolio: str) -> str:
     """Append the Portfolio, word for word, to the auditor instructions."""
     closing = "" if portfolio.endswith("\n") else "\n"
-    return f"{GROUNDING_SYSTEM_PROMPT}\n<portfolio>\n{portfolio}{closing}</portfolio>"
+    return f"{GROUNDING_JUDGE_SYSTEM_PROMPT}\n<portfolio>\n{portfolio}{closing}</portfolio>"
 
 
 async def judge_grounding(
-    resume_draft: str, portfolio: str, model: Runnable | None = None
+    resume_draft: str, portfolio: str, model: Runnable
 ) -> list[Claim]:
     """Label every Claim in the draft against the Portfolio, Anchors verified.
 
@@ -54,17 +47,13 @@ async def judge_grounding(
         The draft's Claims, any whose Anchor is missing from the Portfolio
         relabelled Invented.
     """
-    structured_model = model if model is not None else get_structured_model()
-    result = await structured_model.ainvoke(
+    output = await ainvoke_structured(
+        model,
         [
             SystemMessage(content=system_prompt(portfolio)),
             HumanMessage(content=resume_draft),
-        ]
-    )
-    output = (
-        result
-        if isinstance(result, GroundingOutput)
-        else GroundingOutput.model_validate(result)
+        ],
+        GroundingOutput,
     )
     return verify_anchors(output.claims, portfolio)
 
@@ -74,10 +63,10 @@ def verify_anchors(claims: Iterable[Claim], portfolio: str) -> list[Claim]:
 
     Whitespace is normalised on both sides; nothing else is.
     """
-    source = _normalise(portfolio)
+    source = normalise_whitespace(portfolio)
     verified: list[Claim] = []
     for claim in claims:
-        anchor = _normalise(claim.anchor)
+        anchor = normalise_whitespace(claim.anchor)
         if claim.label != "invented" and (not anchor or anchor not in source):
             reason = (
                 f'Its Anchor "{claim.anchor}" does not appear word for word '
@@ -128,7 +117,3 @@ def grounding_critique(claims: Iterable[Claim]) -> list[CritiqueItem]:
                 )
             )
     return items
-
-
-def _normalise(text: str) -> str:
-    return " ".join(text.split())

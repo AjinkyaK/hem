@@ -20,10 +20,14 @@ from langchain_core.runnables import Runnable
 from pydantic import BaseModel, ConfigDict, TypeAdapter, model_validator
 
 from hem.errors import InputError
-from hem.models import GROUNDING_JUDGE_MODEL, build_chat_model
-from hem.review.fixed_facts import LOCATION_SEPARATOR
-from hem.review.grounding import get_structured_model, system_prompt, verify_anchors
-from hem.types import Claim, GroundingOutput
+from hem.models import GROUNDING_JUDGE_MODEL, ainvoke_structured, build_chat_model
+from hem.review.grounding_judge import (
+    get_structured_model,
+    system_prompt,
+    verify_anchors,
+)
+from hem.text import normalise_whitespace
+from hem.types import LOCATION_SEPARATOR, Claim, GroundingOutput
 from hem.workspace import load_workspace
 
 _REPO = Path(__file__).parent.parent.parent
@@ -79,17 +83,17 @@ def fixture_problems(draft: CalibrationDraft, portfolio: str) -> list[str]:
     Each Claim's text must appear in the draft, each Anchor in the Portfolio,
     and no fabricated element in the Portfolio. Whitespace is normalised.
     """
-    text = _normalise(draft.draft)
-    source = _normalise(portfolio)
+    text = normalise_whitespace(draft.draft)
+    source = normalise_whitespace(portfolio)
     problems: list[str] = []
     for claim in draft.claims:
-        if _normalise(claim.text) not in text:
+        if normalise_whitespace(claim.text) not in text:
             problems.append(f"{draft.id}: {claim.text!r} is not in the draft")
-        if claim.anchor and _normalise(claim.anchor) not in source:
+        if claim.anchor and normalise_whitespace(claim.anchor) not in source:
             problems.append(
                 f"{draft.id}: Anchor {claim.anchor!r} is not in the Portfolio"
             )
-        if claim.fabricated and _normalise(claim.fabricated) in source:
+        if claim.fabricated and normalise_whitespace(claim.fabricated) in source:
             problems.append(
                 f"{draft.id}: fabricated {claim.fabricated!r} is in the Portfolio"
             )
@@ -204,13 +208,10 @@ async def _judge(
     draft: str, portfolio: str, judge: Runnable
 ) -> list[tuple[Claim, Claim]]:
     """Each Claim as the judge returned it, paired with it after Anchor checks."""
-    result = await judge.ainvoke(
-        [SystemMessage(content=system_prompt(portfolio)), HumanMessage(content=draft)]
-    )
-    output = (
-        result
-        if isinstance(result, GroundingOutput)
-        else GroundingOutput.model_validate(result)
+    output = await ainvoke_structured(
+        judge,
+        [SystemMessage(content=system_prompt(portfolio)), HumanMessage(content=draft)],
+        GroundingOutput,
     )
     return list(
         zip(output.claims, verify_anchors(output.claims, portfolio), strict=True)
@@ -231,13 +232,9 @@ def _outcome(annotated: AnnotatedClaim, claims: list[tuple[Claim, Claim]]) -> Ou
 
 def _covers(claim: Claim, annotated: AnnotatedClaim) -> bool:
     """Whether a judged Claim's text and the annotated text overlap, either way round."""
-    judged = _normalise(claim.text).casefold()
-    expected = _normalise(annotated.text).casefold()
+    judged = normalise_whitespace(claim.text).casefold()
+    expected = normalise_whitespace(annotated.text).casefold()
     return bool(judged) and (judged in expected or expected in judged)
-
-
-def _normalise(text: str) -> str:
-    return " ".join(text.split())
 
 
 def format_report(report: CalibrationReport) -> str:

@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 from enum import StrEnum
 
-from hem.review.grounding import is_grounded
+from hem.review.grounding_judge import is_grounded
 from hem.state import AgentState
 from hem.types import CritiqueItem, ReviewedDraft, Verdict
 
