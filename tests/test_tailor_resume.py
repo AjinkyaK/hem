@@ -53,31 +53,49 @@ async def test_tailor_resume_extracts_resume_draft(base_job_details):
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "Original resume content",
+        "portfolio": "Portfolio content",
+        "brief": "Brief content",
         "job_details": JobDetails(**base_job_details),
         "resume_draft": None,
         "revision": 0,
-        "user_feedback": None,
     }
 
     result = await tailor_resume(state, model=mock_model)
-    assert result["resume_draft"] == "# Resume Draft\n\n## Professional summary\n..."
-    assert result["revision"] == 1
-    assert "user_feedback" not in result
+    assert result == {
+        "resume_draft": "# Resume Draft\n\n## Professional summary\n...",
+        "revision": 1,
+    }
     assert mock_model.ainvoke.await_count == 1
 
 
 @pytest.mark.asyncio
-async def test_tailor_resume_throws_when_base_resume_empty(base_job_details):
+async def test_tailor_resume_throws_when_portfolio_empty(base_job_details):
     mock_model = AsyncMock()
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "   ",
+        "portfolio": "   ",
+        "brief": "Brief content",
         "job_details": JobDetails(**base_job_details),
     }
 
-    with pytest.raises(ValueError, match="base_resume is empty"):
+    with pytest.raises(ValueError, match="portfolio is empty"):
+        await tailor_resume(state, model=mock_model)
+    assert mock_model.ainvoke.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_tailor_resume_throws_when_brief_empty(base_job_details):
+    mock_model = AsyncMock()
+    state: AgentState = {
+        "messages": [],
+        "job_posting": "raw job text",
+        "portfolio": "Portfolio content",
+        "brief": "",
+        "job_details": JobDetails(**base_job_details),
+    }
+
+    with pytest.raises(ValueError, match="brief is empty"):
         await tailor_resume(state, model=mock_model)
     assert mock_model.ainvoke.await_count == 0
 
@@ -88,7 +106,8 @@ async def test_tailor_resume_throws_when_job_details_null():
     state: AgentState = {
         "messages": [],
         "job_posting": "raw job text",
-        "base_resume": "Original resume",
+        "portfolio": "Portfolio content",
+        "brief": "Brief content",
         "job_details": None,
     }
 

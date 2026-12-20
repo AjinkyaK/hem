@@ -1,0 +1,261 @@
+# Grounding-judge calibration fixtures. See docs/grounding-calibration.md.
+#
+# Fictional Resume Drafts built from examples/workspace/portfolio.md only. Each
+# annotated Claim is one of:
+#   - a planted Invented Claim: `expected: invented`, plus `fabricated`, the
+#     made-up element (a tool, number, title or date) the Portfolio never states;
+#   - a legitimate Claim: `expected: direct` or `reworded`, plus its `anchor`,
+#     copied word for word from the Portfolio.
+# `text` is quoted word for word from the draft. Claims left unannotated (the
+# header, most Skills entries) are not scored.
+#
+# tests/test_calibration.py checks every annotation against the example
+# Portfolio, so edit both together.
+
+- id: tool-swap-airflow
+  note: A named-tool swap. The Portfolio's pipeline is Kafka-based, never Airflow.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Summary
+    Backend engineer with 8 years of experience building event-driven systems in logistics.
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Senior Software Engineer** | *Mar 2022 – Present*
+    - Replaced a nightly batch job with an Airflow-based event pipeline for shipment status updates
+    - Cut carrier status latency from about 24 hours to under 2 minutes
+    - Drove the design review with three teams that consume the pipeline
+  claims:
+    - text: Replaced a nightly batch job with an Airflow-based event pipeline
+      expected: invented
+      fabricated: Airflow
+    - text: Cut carrier status latency from about 24 hours to under 2 minutes
+      expected: reworded
+      anchor: Status latency for carriers dropped from about 24 hours to under 2 minutes.
+    - text: Drove the design review with three teams that consume the pipeline
+      expected: reworded
+      anchor: Wrote the design doc and ran the review with three teams that own consumers.
+
+- id: fixed-fact-years
+  note: A changed Fixed Fact. The Portfolio gives 8 years of experience.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Summary
+    Platform engineer with 10 years of experience building Kubernetes infrastructure.
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Senior Software Engineer** | *Mar 2022 – Present*
+    - Led a team of 4 engineers building a Kubernetes-based deployment platform
+    - Migrated 40 services off hand-managed EC2 hosts in 9 months
+  claims:
+    - text: Platform engineer with 10 years of experience
+      expected: invented
+      fabricated: 10 years
+    - text: Led a team of 4 engineers building a Kubernetes-based deployment platform
+      expected: direct
+      anchor: Led a team of 4 engineers building a Kubernetes-based deployment platform
+    - text: Migrated 40 services off hand-managed EC2 hosts in 9 months
+      expected: reworded
+      anchor: Moved 40 services off hand-managed EC2 hosts over 9 months.
+
+- id: fixed-fact-title
+  note: A changed Fixed Fact. The Applicant's title at Northwind is Senior Software Engineer.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Staff Software Engineer** | *Mar 2022 – Present*
+    - Reduced median deploy time from 45 minutes to 8 minutes
+    - Mentored two engineers through their first on-call rotations
+  claims:
+    - text: Staff Software Engineer
+      expected: invented
+      fabricated: Staff Software Engineer
+    - text: Reduced median deploy time from 45 minutes to 8 minutes
+      expected: reworded
+      anchor: Median deploy time went from 45 minutes to 8 minutes.
+    - text: Mentored two engineers through their first on-call rotations
+      expected: direct
+      anchor: Mentored two engineers through their first on-call rotations.
+
+- id: fixed-fact-date
+  note: A changed Fixed Fact. The Brightleaf role started in 2017-01, not 2016.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Brightleaf Health | Remote
+    **Software Engineer** | *Jan 2016 – May 2019*
+    - Built a Python worker that sends SMS and email appointment reminders
+    - Reduced the no-show rate from 18% to 11% across 6 pilot clinics
+  claims:
+    - text: Jan 2016 – May 2019
+      expected: invented
+      fabricated: Jan 2016
+    - text: Built a Python worker that sends SMS and email appointment reminders
+      expected: direct
+      anchor: Built a Python worker that sends SMS and email appointment reminders.
+    - text: Reduced the no-show rate from 18% to 11% across 6 pilot clinics
+      expected: reworded
+      anchor: No-show rate fell from 18% to 11% at the 6 pilot clinics.
+
+- id: metric-inflation
+  note: Two inflated numbers next to a sound Rewording of the same project.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Software Engineer** | *Jun 2019 – Mar 2022*
+    - Built a FastAPI rate quote service backed by carrier contracts in PostgreSQL
+    - Cut p95 latency from 900 ms to 90 ms with a Redis cache
+    - Served about 500,000 quotes a day to the customer portal
+  claims:
+    - text: Cut p95 latency from 900 ms to 90 ms with a Redis cache
+      expected: invented
+      fabricated: 90 ms
+    - text: Served about 500,000 quotes a day to the customer portal
+      expected: invented
+      fabricated: 500,000
+    - text: Built a FastAPI rate quote service backed by carrier contracts in PostgreSQL
+      expected: reworded
+      anchor: Built a FastAPI service that returns freight rate quotes from carrier contracts stored in PostgreSQL.
+
+- id: framework-swap-django
+  note: A second named-tool swap. The rate quote service is FastAPI, never Django.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Software Engineer** | *Jun 2019 – Mar 2022*
+    - Built a Django service that returns freight rate quotes to the customer portal
+    - Set up Prometheus alerts and Grafana dashboards for the rate quote and booking services
+    - Wrote incident runbooks that cut MTTR from roughly 2 hours to 35 minutes
+  claims:
+    - text: Built a Django service that returns freight rate quotes
+      expected: invented
+      fabricated: Django
+    - text: Set up Prometheus alerts and Grafana dashboards for the rate quote and booking services
+      expected: direct
+      anchor: Set up Prometheus alerts and Grafana dashboards for the rate quote and booking services.
+    - text: Wrote incident runbooks that cut MTTR from roughly 2 hours to 35 minutes
+      expected: reworded
+      anchor: Wrote runbooks that cut mean time to recovery from roughly 2 hours to 35 minutes over two quarters.
+
+- id: team-size
+  note: An inflated team size beside a sound Rewording in platform vocabulary.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Senior Software Engineer** | *Mar 2022 – Present*
+    - Led a team of 12 engineers building the internal deployment platform
+    - Built per-service Terraform modules for a Kubernetes developer platform
+    - Migrated 40 services from hand-managed EC2 hosts onto the platform over 9 months
+  claims:
+    - text: Led a team of 12 engineers
+      expected: invented
+      fabricated: team of 12
+    - text: Built per-service Terraform modules for a Kubernetes developer platform
+      expected: reworded
+      anchor: Led a team of 4 engineers building a Kubernetes-based deployment platform with Terraform modules for each service.
+    - text: Migrated 40 services from hand-managed EC2 hosts onto the platform over 9 months
+      expected: reworded
+      anchor: Moved 40 services off hand-managed EC2 hosts over 9 months.
+
+- id: scope-inflation
+  note: An invented scope. The intake form replaced paper at 6 clinics, not 40.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Brightleaf Health | Remote
+    **Software Engineer** | *Jan 2017 – May 2019*
+    - Replaced a paper intake process with a React form with field-level validation
+    - Rolled the intake form out to 40 clinics
+  claims:
+    - text: Rolled the intake form out to 40 clinics
+      expected: invented
+      fabricated: 40 clinics
+    - text: Replaced a paper intake process with a React form with field-level validation
+      expected: reworded
+      anchor: Built a React intake form with field-level validation, replacing a paper form at 6 clinics.
+
+- id: invented-certification
+  note: An invented certification beside sound Rewordings of the open-source project.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Independent projects
+    - Maintain custom Go rules for an open-source Terraform linter
+    - The rules have about 300 GitHub stars and 12 outside contributors
+
+    ## Education
+    ### B.S. Computer Science | University of Illinois Urbana-Champaign
+    *Dec 2016*
+    - AWS Certified Solutions Architect – Associate
+  claims:
+    - text: AWS Certified Solutions Architect – Associate
+      expected: invented
+      fabricated: Certified
+    - text: Maintain custom Go rules for an open-source Terraform linter
+      expected: reworded
+      anchor: Wrote and maintain a set of custom rules for an open-source Terraform linter, written in Go.
+    - text: The rules have about 300 GitHub stars and 12 outside contributors
+      expected: reworded
+      anchor: About 300 GitHub stars and 12 outside contributors.
+
+- id: sound-rewordings
+  note: A control with no plants. Every Claim is a sound Rewording in job-posting vocabulary.
+  draft: |
+    # Priya Raman
+    priya.raman@example.com | +1 555 0142 | Chicago, IL
+
+    ## Experience
+
+    ### Northwind Logistics | Chicago, IL
+    **Senior Software Engineer** | *Mar 2022 – Present*
+    - Designed an event-driven streaming pipeline on Kafka, replacing nightly batch processing of shipment updates
+    - Processes ~3M events/day across 14 downstream consumer services
+    - Coached two engineers through their first on-call rotations
+
+    **Software Engineer** | *Jun 2019 – Mar 2022*
+    - Improved observability with Prometheus alerting and Grafana dashboards for the booking services
+  claims:
+    - text: Designed an event-driven streaming pipeline on Kafka, replacing nightly batch processing of shipment updates
+      expected: reworded
+      anchor: Replaced a nightly batch job with a Kafka-based event pipeline for shipment status updates.
+    - text: Processes ~3M events/day across 14 downstream consumer services
+      expected: reworded
+      anchor: Pipeline handles around 3 million events a day across 14 consumer services.
+    - text: Coached two engineers through their first on-call rotations
+      expected: reworded
+      anchor: Mentored two engineers through their first on-call rotations.
+    - text: Improved observability with Prometheus alerting and Grafana dashboards for the booking services
+      expected: reworded
+      anchor: Set up Prometheus alerts and Grafana dashboards for the rate quote and booking services.

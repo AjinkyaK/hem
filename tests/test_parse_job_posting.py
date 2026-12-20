@@ -5,17 +5,16 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from hem.errors import InputError
 from hem.nodes.parse_job_posting import is_url, parse_job_posting
 from hem.state import AgentState
 
 BASE_STATE: AgentState = {
     "messages": [],
     "job_posting": "",
-    "base_resume": "My resume content",
     "job_details": None,
     "resume_draft": None,
     "revision": 0,
-    "user_feedback": None,
 }
 
 
@@ -31,14 +30,14 @@ def test_is_url():
 async def test_returns_plain_text_unchanged_when_not_url():
     state: AgentState = {**BASE_STATE, "job_posting": "Senior Engineer at Acme Corp..."}
     result = await parse_job_posting(state)
-    assert result["job_posting"] == "Senior Engineer at Acme Corp..."
+    assert result == {"job_posting": "Senior Engineer at Acme Corp..."}
 
 
 @pytest.mark.asyncio
 async def test_returns_plain_text_unchanged_for_non_http_protocols():
     state: AgentState = {**BASE_STATE, "job_posting": "ftp://jobs.example.com/spec.txt"}
     result = await parse_job_posting(state)
-    assert result["job_posting"] == "ftp://jobs.example.com/spec.txt"
+    assert result == {"job_posting": "ftp://jobs.example.com/spec.txt"}
 
 
 @pytest.mark.asyncio
@@ -57,7 +56,7 @@ async def test_fetches_and_strips_html_when_input_is_url():
                 "job_posting": "https://jobs.example.com/posting/123",
             }
             result = await parse_job_posting(state)
-            assert result["job_posting"] == "Job posting text here"
+            assert result == {"job_posting": "Job posting text here"}
             mock_get.assert_called_once_with(
                 "https://jobs.example.com/posting/123", follow_redirects=True
             )
@@ -78,7 +77,7 @@ async def test_handles_urls_with_leading_and_trailing_whitespace():
                 "job_posting": "   https://jobs.example.com/posting/123   ",
             }
             result = await parse_job_posting(state)
-            assert result["job_posting"] == "Job posting text here"
+            assert result == {"job_posting": "Job posting text here"}
             mock_get.assert_called_once_with(
                 "https://jobs.example.com/posting/123", follow_redirects=True
             )
@@ -94,7 +93,7 @@ async def test_throws_when_fetch_response_not_ok():
             "job_posting": "https://jobs.example.com/missing",
         }
         with pytest.raises(
-            RuntimeError, match="Failed to fetch job posting: 404 Not Found"
+            InputError, match=r"Failed to fetch job posting from .*: 404 Not Found"
         ):
             await parse_job_posting(state)
 
@@ -107,21 +106,21 @@ async def test_throws_when_fetch_network_call_rejects():
             **BASE_STATE,
             "job_posting": "https://jobs.example.com/network-error",
         }
-        with pytest.raises(httpx.ConnectError, match="Network connection refused"):
+        with pytest.raises(InputError, match="Network connection refused"):
             await parse_job_posting(state)
 
 
 @pytest.mark.asyncio
 async def test_throws_when_job_posting_empty():
     state: AgentState = {**BASE_STATE, "job_posting": ""}
-    with pytest.raises(ValueError, match="job_posting is required"):
+    with pytest.raises(ValueError, match="parse_job_posting: job_posting is empty"):
         await parse_job_posting(state)
 
 
 @pytest.mark.asyncio
 async def test_throws_when_job_posting_whitespace_only():
     state: AgentState = {**BASE_STATE, "job_posting": "   \n\t  "}
-    with pytest.raises(ValueError, match="job_posting is required"):
+    with pytest.raises(ValueError, match="parse_job_posting: job_posting is empty"):
         await parse_job_posting(state)
 
 
@@ -138,8 +137,8 @@ async def test_terminates_early_when_extraction_returns_none():
                 "job_posting": "https://jobs.example.com/unreadable",
             }
             with pytest.raises(
-                RuntimeError,
-                match="Failed to extract readable job posting content from URL",
+                InputError,
+                match="Failed to extract readable job posting content",
             ):
                 await parse_job_posting(state)
 
@@ -157,8 +156,8 @@ async def test_terminates_early_when_extraction_returns_empty_string():
                 "job_posting": "https://jobs.example.com/empty-article",
             }
             with pytest.raises(
-                RuntimeError,
-                match="Failed to extract readable job posting content from URL",
+                InputError,
+                match="Failed to extract readable job posting content",
             ):
                 await parse_job_posting(state)
 
